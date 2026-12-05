@@ -107,7 +107,7 @@ speaker/microphone unit and a Python head-end.
 
 ## Hardware Target & Setup Notes
 
-Current source firmware targets are **`v33-185`** and **`v33-146`**. Check the
+Current source firmware targets are **`v34-185`** and **`v34-146`**. Check the
 dashboard or `status` over USB for the version actually installed on each unit;
 updating the head-end does not flash speakers.
 
@@ -180,9 +180,11 @@ python3.12 -m venv headend/.venv
    is restricted to `127.0.0.1`.
 2. On the speaker's touch screen, open **Settings → Wi-Fi** and join your 2.4 GHz
    network.
-3. Connect the speaker via USB to the head-end host, expand **Add a USB-connected
-   unit** on the dashboard, enter your head-end's LAN URL
-   (`http://<headend-lan-ip>:8765`), and click **Pair over USB**.
+3. With firmware v34+, expand **Pair a unit already running ADAM** on the
+   dashboard and create a touchscreen pairing code. On the speaker open
+   **Settings → Voice → Pair / Server**, enter the displayed Pi address and code,
+   and tap **PAIR**. USB pairing through the head-end remains available for
+   older firmware. See [Touchscreen pairing](docs/TOUCHSCREEN_PAIRING.md).
 4. Other devices on your LAN can access the dashboard at
    `http://<headend-lan-ip>:8765` (note: browser microphone recording requires
    `127.0.0.1` or HTTPS; over plain LAN HTTP you can send typed announcements or
@@ -203,7 +205,7 @@ back to standard Windows installations (`%USERPROFILE%\.espressif` or
 `C:\Espressif\esp-idf`):
 
 ```powershell
-# Original 1.85C BOX V2 (v33-185):
+# Original 1.85C BOX V2 (v34-185):
 .\tools\idf.ps1 -DIDF_TARGET=esp32s3 build
 # Replace COM6 with your unit's serial port:
 .\tools\idf.ps1 -p COM6 flash

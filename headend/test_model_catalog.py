@@ -62,7 +62,7 @@ class ModelCatalogTests(unittest.TestCase):
         response = self.client.post('/api/conversation/models',json={'remote_url':'http://gpu:11434'})
         self.assertEqual(response.status_code,200)
         self.assertEqual([m['id'] for m in response.json()['models']],['adam:latest','qwen3.5:9b'])
-        self.assertIn('Follow GPU Control',response.json()['models'][0]['label'])
+        self.assertIn('Host default',response.json()['models'][0]['label'])
         self.assertEqual(str(self.calls[-1].url),'http://gpu:11434/api/tags')
         self.assertNotIn('authorization',self.calls[-1].headers)
 

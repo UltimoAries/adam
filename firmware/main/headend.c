@@ -31,6 +31,11 @@ static voice_block_t *storage;
 static voice_buffer_t buffer;
 static TaskHandle_t worker;
 static bool configured,requested,cancelled,paging,uploading;
+typedef struct { char url[101],code[9],nonce[33]; } pair_request_t;
+static pair_request_t pair_request;
+static bool pair_pending,pair_running;
+typedef enum { PAIR_IDLE,PAIR_WORKING,PAIR_DONE,PAIR_WIFI,PAIR_CODE,PAIR_LIMIT,PAIR_NETWORK,PAIR_STORAGE,PAIR_INVALID,PAIR_BUSY } pair_state_t;
+static pair_state_t pair_state;
 static unsigned sent,failures,completed,pages_done,stack_min,aborted,input_gaps;
 static int64_t capture_started;
 static int64_t last_contact;
@@ -45,6 +50,7 @@ static unsigned dismissed_count;
 static char poll_response[2560];
 static int64_t next_timer_chime_us;
 static bool safe_id(const char *value,unsigned length,bool exact);
+static bool save_configuration(const char *url,const char *unit_id,const char *token);
 
 static bool is_dismissed_locked(const char *id)
 {
@@ -249,7 +255,7 @@ bool headend_followup_waiting(void)
 bool headend_listening(void)
 { portENTER_CRITICAL(&guard); bool value=buffer.capturing || followup_gate.remaining; portEXIT_CRITICAL(&guard); return value; }
 bool headend_busy(void)
-{ portENTER_CRITICAL(&guard); bool value=requested || uploading || buffer.session || paging || followup_gate.remaining; portEXIT_CRITICAL(&guard); return value || intercom_active(); }
+{ portENTER_CRITICAL(&guard); bool value=requested || uploading || buffer.session || paging || followup_gate.remaining || pair_pending || pair_running; portEXIT_CRITICAL(&guard); return value || intercom_active(); }
 const char *headend_state(void)
 {
     if (headend_followup_waiting()) return "FOLLOWUP";
@@ -265,7 +271,7 @@ static bool start_capture(const char *model,bool followup)
     if (!storage || !worker || !wifi_ready() || mic_recording() || audio_is_playing() || audio_clip_busy()) return false;
     if (model && !safe_id(model,96,false)) return false;
     portENTER_CRITICAL(&guard);
-    bool ok=configured && !requested && !uploading && !buffer.session && !paging && last_contact>0 && esp_timer_get_time()-last_contact<10000000;
+    bool ok=configured && !requested && !uploading && !buffer.session && !paging && !pair_pending && !pair_running && last_contact>0 && esp_timer_get_time()-last_contact<10000000;
     if (followup) ok=ok && followup_gate.remaining;
     if (ok) ok=followup?voice_buffer_begin_followup(&buffer):model?voice_buffer_begin_auto(&buffer):voice_buffer_begin(&buffer);
     if (ok) {
@@ -443,9 +449,109 @@ static bool play_page(const config_t *cfg,const char *id,unsigned length,bool in
     bool confirmed=ack(cfg,id,reply_interrupted?"interrupted":ok?"delivered":"failed");
     return ok && confirmed;
 }
+static pair_state_t pair_exchange(void)
+{
+    if (!wifi_ready()) return PAIR_WIFI;
+    // Save the request nonce before sending; re-entering the same code after a
+    // power loss recovers the original identity during the code's lifetime.
+    nvs_handle_t nvs;
+    if (nvs_open("headend",NVS_READWRITE,&nvs)!=ESP_OK) return PAIR_STORAGE;
+    esp_err_t saved=nvs_set_blob(nvs,"pair_pending",&pair_request,sizeof(pair_request));
+    if (saved==ESP_OK) saved=nvs_commit(nvs);
+    nvs_close(nvs);
+    if (saved!=ESP_OK) return PAIR_STORAGE;
+    char url[140],body[96],response[256];
+    snprintf(url,sizeof(url),"%s/api/pairing/claim",pair_request.url);
+    snprintf(body,sizeof(body),"{\"code\":\"%s\",\"claim_id\":\"%s\"}",pair_request.code,pair_request.nonce);
+    const esp_http_client_config_t options={.url=url,.timeout_ms=4000,.buffer_size=512,
+        .buffer_size_tx=512,.disable_auto_redirect=true};
+    esp_http_client_handle_t handle=esp_http_client_init(&options);
+    if (!handle) return PAIR_NETWORK;
+    esp_http_client_set_method(handle,HTTP_METHOD_POST);
+    esp_http_client_set_header(handle,"Content-Type","application/json");
+    bool ok=esp_http_client_open(handle,strlen(body))==ESP_OK;
+    if (ok) ok=write_all(handle,body,strlen(body));
+    if (ok) ok=esp_http_client_fetch_headers(handle)>=0;
+    int status=ok?esp_http_client_get_status_code(handle):0;
+    int count=status==200?esp_http_client_read_response(handle,response,sizeof(response)-1):-1;
+    bool complete=esp_http_client_is_complete_data_received(handle);
+    esp_http_client_cleanup(handle);
+    memset(body,0,sizeof(body));
+    if (status==429) return PAIR_LIMIT;
+    if (status==400) return PAIR_CODE;
+    if (status==409) return PAIR_LIMIT;
+    if (count<=0 || count>=(int)sizeof(response)-1 || !complete) return PAIR_NETWORK;
+    response[count]=0;
+    cJSON *root=cJSON_Parse(response);
+    const cJSON *id=cJSON_GetObjectItemCaseSensitive(root,"id"),*token=cJSON_GetObjectItemCaseSensitive(root,"token");
+    ok=cJSON_IsString(id) && cJSON_IsString(token) && safe_id(id->valuestring,16,true) && safe_id(token->valuestring,64,false);
+    pair_state_t result=PAIR_NETWORK;
+    if (ok) result=save_configuration(pair_request.url,id->valuestring,token->valuestring)?PAIR_DONE:PAIR_STORAGE;
+    cJSON_Delete(root);memset(response,0,sizeof(response));
+    if (result==PAIR_DONE) {
+        if (nvs_open("headend",NVS_READWRITE,&nvs)==ESP_OK) {
+            nvs_erase_key(nvs,"pair_pending");nvs_commit(nvs);nvs_close(nvs);
+        }
+        portENTER_CRITICAL(&guard);memset(&pair_request,0,sizeof(pair_request));portEXIT_CRITICAL(&guard);
+    }
+    return result;
+}
+bool headend_pair(const char *ip,const char *code)
+{
+    char url[101];
+    bool valid=ip && strlen(ip)<=15 && code && strlen(code)==8;
+    if (valid) for (const char *p=code;*p;++p) if (*p<'0' || *p>'9') valid=false;
+    snprintf(url,sizeof(url),"http://%.15s:8765",ip?ip:"");
+    valid=valid && safe_url(url);
+    pair_state_t failure=!valid?PAIR_INVALID:!wifi_ready()?PAIR_WIFI:PAIR_BUSY;
+    bool available=valid && wifi_ready() && worker && !intercom_active() && !mic_recording() && !audio_is_playing() && !audio_clip_busy();
+    uint8_t random[16];char nonce[33];esp_fill_random(random,sizeof(random));
+    for (unsigned i=0;i<sizeof(random);++i) snprintf(nonce+i*2,3,"%02x",random[i]);
+    portENTER_CRITICAL(&guard);
+    bool idle=!pair_pending && !pair_running;
+    bool ok=available && idle && !requested && !uploading && !buffer.session && !paging && !followup_gate.remaining;
+    if (ok) {
+        if (strcmp(pair_request.url,url) || strcmp(pair_request.code,code)) {
+            snprintf(pair_request.url,sizeof(pair_request.url),"%s",url);
+            snprintf(pair_request.code,sizeof(pair_request.code),"%s",code);
+            snprintf(pair_request.nonce,sizeof(pair_request.nonce),"%s",nonce);
+        }
+        pair_pending=true;pair_state=PAIR_WORKING;
+    } else if (idle) pair_state=failure;
+    portEXIT_CRITICAL(&guard);
+    if (ok) xTaskNotifyGive(worker);
+    return ok;
+}
+const char *headend_pair_status(void)
+{
+    static const char *const messages[]={"Enter address and pairing code","Pairing...","Paired - return Home",
+        "Connect Wi-Fi first","Code expired, used or incorrect","Limit reached - wait a minute",
+        "No reply - check IP, then retry","Save failed - retry same code","Enter a LAN IP and 8 digits","Speaker busy - try again"};
+    portENTER_CRITICAL(&guard);pair_state_t value=pair_state;portEXIT_CRITICAL(&guard);
+    return messages[value];
+}
+bool headend_is_configured(void)
+{ portENTER_CRITICAL(&guard);bool value=configured;portEXIT_CRITICAL(&guard);return value; }
+void headend_pair_address(char *ip,unsigned size)
+{
+    char url[101];
+    portENTER_CRITICAL(&guard);snprintf(url,sizeof(url),"%s",configured?configuration.url:pair_request.url);portEXIT_CRITICAL(&guard);
+    unsigned a,b,c,d;
+    if (safe_url(url) && sscanf(url,"http://%u.%u.%u.%u:8765",&a,&b,&c,&d)==4) snprintf(ip,size,"%u.%u.%u.%u",a,b,c,d);
+    else if (size) ip[0]=0;
+}
 static void task(void *unused)
 {
     for (;;) {
+        portENTER_CRITICAL(&guard);
+        bool enroll=pair_pending;
+        if (enroll) { pair_pending=false;pair_running=true; }
+        portEXIT_CRITICAL(&guard);
+        if (enroll) {
+            pair_state_t result=pair_exchange();
+            portENTER_CRITICAL(&guard);pair_state=result;pair_running=false;portEXIT_CRITICAL(&guard);
+            continue;
+        }
         config_t cfg; bool paired,start; char model[97];
         portENTER_CRITICAL(&guard);
         cfg=configuration; paired=configured; start=requested; requested=false; uploading=start;
@@ -485,7 +591,7 @@ static void task(void *unused)
                     const cJSON *id=cJSON_GetObjectItemCaseSensitive(root,"id"),*peer=cJSON_GetObjectItemCaseSensitive(root,"peer_name");
                     if (cJSON_IsString(id) && cJSON_IsString(peer)) {
                         portENTER_CRITICAL(&guard);
-                        bool reserve=!requested && !uploading && !buffer.session && !paging;
+                        bool reserve=!requested && !uploading && !buffer.session && !paging && !pair_pending && !pair_running;
                         if (reserve) paging=true;
                         portEXIT_CRITICAL(&guard);
                         if (reserve) {
@@ -498,7 +604,7 @@ static void task(void *unused)
                     const cJSON *id=cJSON_GetObjectItemCaseSensitive(root,"id"),*bytes=cJSON_GetObjectItemCaseSensitive(root,"bytes");
                     if (cJSON_IsString(id) && cJSON_IsNumber(bytes) && bytes->valuedouble>0 && bytes->valuedouble<=480000) {
                         portENTER_CRITICAL(&guard);
-                        bool reserve=!requested && !uploading && !buffer.session;
+                        bool reserve=!requested && !uploading && !buffer.session && !pair_pending && !pair_running;
                         if (reserve) { followup_gate.remaining=0;paging=true;cancelled=false;state=PAGING; }
                         portEXIT_CRITICAL(&guard);
                         // A wake can arrive while the poll is in flight. Its
@@ -542,6 +648,14 @@ void headend_init(void)
         nvs_close(handle);
         configured=configured && safe_url(configuration.url) && safe_id(configuration.unit,16,true) && safe_id(configuration.token,64,false);
     }
+    if (nvs_open("headend",NVS_READONLY,&handle)==ESP_OK) {
+        size_t size=sizeof(pair_request);
+        if (nvs_get_blob(handle,"pair_pending",&pair_request,&size)!=ESP_OK || size!=sizeof(pair_request)
+                || !memchr(pair_request.url,0,sizeof(pair_request.url)) || !safe_url(pair_request.url)
+                || pair_request.code[8] || !safe_id(pair_request.code,8,true)
+                || pair_request.nonce[32] || !safe_id(pair_request.nonce,32,true)) memset(&pair_request,0,sizeof(pair_request));
+        nvs_close(handle);
+    }
     state=configured?OFFLINE:UNPAIRED;
     storage=heap_caps_malloc(VOICE_STORAGE_BLOCKS*sizeof(*storage),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (!storage) { state=ERROR;return; }
@@ -553,6 +667,10 @@ void headend_init(void)
 bool headend_configure(const char *url,const char *unit_id,const char *token)
 {
     if (!safe_url(url) || !safe_id(unit_id,16,true) || !safe_id(token,64,false) || headend_busy()) return false;
+    return save_configuration(url,unit_id,token);
+}
+static bool save_configuration(const char *url,const char *unit_id,const char *token)
+{
     nvs_handle_t handle;
     if (nvs_open("headend",NVS_READWRITE,&handle)!=ESP_OK) return false;
     esp_err_t err=nvs_set_str(handle,"url",url);
@@ -565,7 +683,8 @@ bool headend_configure(const char *url,const char *unit_id,const char *token)
     snprintf(configuration.url,sizeof(configuration.url),"%s",url);
     snprintf(configuration.unit,sizeof(configuration.unit),"%s",unit_id);
     snprintf(configuration.token,sizeof(configuration.token),"%s",token);
-    configured=true; state=OFFLINE;
+    configured=true; state=OFFLINE;last_contact=0;
+    memset(&panel_data,0,sizeof(panel_data));dismissed_count=0;
     portEXIT_CRITICAL(&guard);
     if (worker) xTaskNotifyGive(worker);
     return true;

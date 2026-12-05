@@ -22,6 +22,10 @@ typedef struct {
 
 void headend_init(void);
 bool headend_configure(const char *url,const char *unit_id,const char *token);
+bool headend_pair(const char *ip,const char *code);
+const char *headend_pair_status(void);
+void headend_pair_address(char *ip,unsigned size);
+bool headend_is_configured(void);
 bool headend_start(const char *wake_model);
 void headend_stop(void);
 void headend_feed(const int16_t *stereo,unsigned frames,bool vad_ready,bool speech);

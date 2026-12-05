@@ -18,7 +18,7 @@ async function auth(){
   $('authHelp').textContent=setup?(state.setup_local?'Choose an administrator password of at least 12 characters. It stays on this headend.':'Create the first account through a local connection or SSH tunnel to http://127.0.0.1:8765.'):'Sign in to send pages and review incoming speech.';
   $('password').minLength=setup?12:1;$('password').autocomplete=setup?'new-password':'current-password';$('login').textContent=setup?'Create account':'Sign in';
   $('login').disabled=setup&&!state.setup_local;
-  if(signedIn){await refresh();await refreshVoices();}else { $('connection').textContent='Local head-end';window.clearCommands?.(); }
+  if(signedIn){await refresh();await refreshVoices();}else { $('connection').textContent='Local head-end';window.clearCommands?.();window.clearTouchPairing?.(); }
 }
 async function refreshVoices(){
   if(!signedIn)return;
@@ -38,7 +38,7 @@ function units(){
   const signature=JSON.stringify(fleet.units.map(({seen,...u})=>u));
   if(signature===unitSignature)return;unitSignature=signature;
   $('units').replaceChildren();
-  if(!fleet.units.length)$('units').append(el('div','Install ADAM firmware, set up Wi-Fi, then pair a unit using USB on the head-end computer.','empty'));
+  if(!fleet.units.length)$('units').append(el('div','Install ADAM firmware, set up Wi-Fi, then pair from the touchscreen or through head-end USB.','empty'));
   for(const unit of fleet.units){
     const card=el('div','','unit-card');card.dataset.id=unit.id;
     const label=el('label','','unit-select'),check=document.createElement('input');check.type='checkbox';check.checked=selected.has(unit.id);check.setAttribute('aria-label',`Select ${unit.name}`);
@@ -113,7 +113,7 @@ function histories(){
 }
 async function refresh(){
   if(!signedIn||polling)return;polling=true;
-  try{fleet=await api('/api/fleet');const archive=fleet.training_archive;const warning=archive?(!archive.ready?'Training archive is unavailable. Voice processing continues.':!archive.settings.enabled?'Training collection is paused.':archive.warning||(archive.full?'Training archive limit reached. Voice processing continues.':'')):'';$('trainingWarning').textContent=warning;$('trainingWarning').hidden=!warning;$('connection').textContent='Head-end online';$('connection').className='badge online';$('onlineCount').textContent=fleet.units.filter(u=>u.online).length;$('pendingCount').textContent=fleet.pages.filter(p=>['queued','offered','playing'].includes(p.state)).length;$('sessionCount').textContent=fleet.sessions.length;$('serverUrl').textContent=fleet.url;if(!$('pairUrl').value)$('pairUrl').value=fleet.url;units();timers();histories();selection();window.renderIntercom?.(fleet.intercom);window.renderCommands?.(fleet.units);}
+  try{fleet=await api('/api/fleet');const archive=fleet.training_archive;const warning=archive?(!archive.ready?'Training archive is unavailable. Voice processing continues.':!archive.settings.enabled?'Training collection is paused.':archive.warning||(archive.full?'Training archive limit reached. Voice processing continues.':'')):'';$('trainingWarning').textContent=warning;$('trainingWarning').hidden=!warning;$('connection').textContent='Head-end online';$('connection').className='badge online';$('onlineCount').textContent=fleet.units.filter(u=>u.online).length;$('pendingCount').textContent=fleet.pages.filter(p=>['queued','offered','playing'].includes(p.state)).length;$('sessionCount').textContent=fleet.sessions.length;$('serverUrl').textContent=fleet.url;if(!$('pairUrl').value)$('pairUrl').value=fleet.url;window.renderTouchPairing?.(fleet.url);units();timers();histories();selection();window.renderIntercom?.(fleet.intercom);window.renderCommands?.(fleet.units);}
   finally{polling=false;}
 }
 function tab(value){mode=value;$('textCompose').hidden=mode!=='text';$('voiceCompose').hidden=mode!=='voice';for(const name of ['text','voice']){$(name+'Tab').classList.toggle('active',mode===name);$(name+'Tab').setAttribute('aria-pressed',String(mode===name));}selection();}

@@ -52,7 +52,7 @@ def catalog_models(data, kind):
             continue
         if kind == 'conversation' and isinstance(row.get('capabilities'), list) and 'completion' not in row['capabilities']:
             continue
-        label = 'Follow GPU Control selection (adam:latest)' if kind == 'conversation' and model == 'adam:latest' else model
+        label = 'Host default (adam:latest)' if kind == 'conversation' and model == 'adam:latest' else model
         result[model] = dict(id=model, label=label)
     return dict(models=sorted(result.values(), key=lambda m: (m['id'] != 'adam:latest', m['id'].casefold())))
 

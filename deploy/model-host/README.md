@@ -131,16 +131,16 @@ it can manage the `SYSTEM` tasks):
 
 Open `http://<headend-ip>:8765/models` on your ADAM head-end:
 
-1. Set **Where to run** to **Prefer GPU, automatically fall back to Pi**.
-2. Set **GPU computer address** to `http://<gpu-host-lan-ip>` without a port
+1. Set **Where to run** to **Model host for both; automatically fall back to Pi**.
+2. Set **Model host address** to `http://<gpu-host-lan-ip>` without a port
    or `/v1` path. Both services use this computer.
 3. In **Advanced settings**, use speech port `8000`, conversation port `11434`,
    and the speech `API_KEY` from `C:\ADAM_VOICE\config\speaches.env`. Enable
    **Answer general questions**. Model discovery can use the entered key before
    saving; leave it blank to reuse the saved key for the same speech address.
-4. Click **Refresh available models**. Select
+4. Click **Check host & refresh models**. Select
    `deepdml/faster-whisper-large-v3-turbo-ct2` for speech recognition and
-   **Follow GPU Control selection (adam:latest)** for conversation, or choose
+   **Host default (adam:latest)** for conversation, or choose
    another installed Ollama model to pin the selection.
 5. Click **Save processing settings**, then use **Try a conversation** to check
    the saved route without speaking or controlling devices.

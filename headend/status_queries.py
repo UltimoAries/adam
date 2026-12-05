@@ -26,7 +26,7 @@ def status_intent(text):
     if category:
         return dict(kind='summary', category=category)
     if re.fullmatch(r'(?:what|which) (?:brain|models?|ai|llm) (?:are you|is adam) (?:using|running|serving)|'
-                    r'what are you running on|are you (?:using|running on) (?:the )?(?:gpu|pi|raspberry pi)|'
+                    r'what are you running on|are you (?:using|running on) (?:the )?(?:gpu|model host|phone|pi|raspberry pi)|'
                     r'(?:what|which) models? (?:are running|are loaded|do you use)|'
                     r'(?:what|which) (?:speech|recognition|voice) model (?:are you using|do you use)|'
                     r'why are you (?:using|on) (?:the )?pi', words):
@@ -349,10 +349,10 @@ class StatusQueries:
         speech = self.models.public() if self.models else {}
         last = chat['last_provider']
         selected = chat['remote_model'] if chat['mode'] != 'local' else chat['local_model']
-        host_label = 'GPU' if chat['mode'] != 'local' else 'Pi'
+        host_label = 'Model host' if chat['mode'] != 'local' else 'Pi'
         model_url = chat['remote_url'] if chat['mode'] != 'local' else chat['local_url']
         loaded_names = None
-        details = [f"Conversation preference: {chat['mode']}; GPU: {chat['remote_model']}; Pi: {chat['local_model']}.",
+        details = [f"Conversation preference: {chat['mode']}; Model host: {chat['remote_model']}; Pi: {chat['local_model']}.",
                    f"Last conversation provider: {last or 'no requests since restart/settings change'}."]
         # Read metadata only. Never generate, download or load a model for status.
         if chat['enabled'] and topic not in ('voice', 'recognition'):
@@ -385,18 +385,18 @@ class StatusQueries:
             details.append(f"{title}: {profile.get('mode', 'local')}; selected model: {model or 'local default'}; last provider: {profile.get('last_provider') or 'not used yet'}.")
         retry = max(chat['retry_in_seconds'], self.fleet.conversation.gpu_failover.remaining() if self.fleet.conversation.gpu_failover else 0)
         if retry:
-            details.append(f'GPU retry cooldown: {retry} seconds. A cooldown does not prove the whole computer is offline.')
+            details.append(f'Model host retry cooldown: {retry} seconds. A cooldown does not prove the whole host is offline.')
         if not chat['enabled']:
             text = 'Conversation is disabled. Home controls and status checks still run directly on the Pi.'
         elif last in ('remote', 'local'):
-            location = 'GPU' if last == 'remote' else 'Pi'
+            location = 'model host' if last == 'remote' else 'Pi'
             model = selected if last == 'remote' else chat['local_model']
             text = f'My last conversation used the {location}. The selected model there is {model}. This status answer comes directly from ADAM.'
         else:
-            text = f"I prefer {'the Pi' if chat['mode']=='local' else 'the GPU'}, using {selected}. I have no successful recent conversation route to report."
+            text = f"I prefer {'the Pi' if chat['mode']=='local' else 'the model host'}, using {selected}. I have no successful recent conversation route to report."
         if topic == 'recognition':
             profile = speech.get('stt', {})
-            last_stt = {'remote':'the GPU', 'local':'the Pi'}.get(profile.get('last_provider'), 'no successful recent provider')
+            last_stt = {'remote':'the model host', 'local':'the Pi'}.get(profile.get('last_provider'), 'no successful recent provider')
             preferred = profile.get('model', 'not configured') if profile.get('mode') == 'prefer_remote' else 'base.en on the Pi'
             text = f'Recognition last used {last_stt}. Its preferred model is {preferred}. The local recognition model is base.en.'
         elif topic == 'voice':
@@ -404,7 +404,7 @@ class StatusQueries:
             text = ('My speaking voice runs locally using Piper.' if profile.get('mode', 'local') == 'local' else
                     f"My voice prefers the remote model {profile.get('model') or 'not configured'}, with a local voice fallback.")
         elif topic == 'why' and retry:
-            text = f'GPU retries are paused for {retry} seconds after a service failure. Requests can use the Pi fallback. This does not prove the GPU computer is offline.'
+            text = f'Model host retries are paused for {retry} seconds after a service failure. Requests can use the Pi fallback. This does not prove the model host is offline.'
         elif topic == 'why' and chat['mode'] == 'local':
             text = f'Pi-only processing is selected. The local conversation model is {chat["local_model"]}.'
         elif topic == 'loaded' and chat['enabled']:
@@ -412,8 +412,8 @@ class StatusQueries:
                     f'I cannot confirm loaded models on the {host_label}. The configured conversation model is {selected}.')
         elif topic == 'all' and chat['enabled']:
             recognition = speech.get('stt', {})
-            recognition_route = 'GPU' if recognition.get('mode') == 'prefer_remote' else 'Pi'
-            last_route = {'remote':'GPU', 'local':'Pi'}.get(last, 'not used yet')
+            recognition_route = 'model host' if recognition.get('mode') == 'prefer_remote' else 'Pi'
+            last_route = {'remote':'model host', 'local':'Pi'}.get(last, 'not used yet')
             text = f'Conversation is configured for {selected}; last route: {last_route}. Recognition prefers the {recognition_route}. Check the status details for model IDs and loaded models.'
         return dict(status='answered', text=text, source='ADAM model services', details=details)
 

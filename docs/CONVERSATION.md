@@ -1,7 +1,7 @@
-# Local conversation with a preferred GPU computer
+# Local conversation with a preferred model host
 
 ADAM's Raspberry Pi head-end answers general voice questions through a larger
-Ollama model on a preferred LAN GPU host (`http://<gpu-host-ip>:11434`, for
+Ollama model on a preferred LAN model host (`http://<model-host-ip>:11434`, for
 example `http://192.168.1.20:11434`). If that server is unreachable or exceeds
 its deadline, the same question falls back to a small local model on the Pi.
 Typical configurations pair `qwen3.5:9b` on an NVIDIA RTX-class GPU host with
@@ -12,7 +12,7 @@ VRAM use; its saved selection survives service and system restarts.
 See [desktop controls](../deploy/model-host/README.md#desktop-control-window-behavior).
 
 Current firmware displays a persistent glowing home-screen edge ring showing the
-effective conversation route even while idle: green when the configured GPU model
+effective conversation route even while idle: green when the configured remote model
 is loaded and eligible, or soft yellow when the Pi fallback is ready instead
 (v27 softened the inner/outer halo opacity by 25%). A separate five-second
 background metadata check keeps device polls fast and makes no inference requests.
@@ -22,28 +22,43 @@ unavailable, or disconnected. See [screen behavior](SPACE_PANEL.md).
 Configure routing on the **Model services** page at `http://<headend-ip>:8765/models`
 (or `/models` on localhost). Settings persist in the head-end database and apply
 to new questions. The dashboard shows which provider answered and when it will
-retry the preferred GPU host. The text preview does not play audio or create a
+retry the preferred model host. The text preview does not play audio or create a
 training archive recording.
 
-The Model services page lists installed GPU models in separate dropdowns for
+The Model services page lists installed host models in separate dropdowns for
 speech recognition (Speaches `/v1/models`) and conversation (Ollama `/api/tags`).
-Use **Refresh available models** after installing a model or changing the GPU
-computer address. Discovery does not download, load, select, or save a model.
-Choose both models and use **Save processing settings** to apply them together.
+Use **Check host & refresh models** after installing a model or changing the
+**Model host address**. The check reports service availability, installed models,
+the selected conversation model's loaded state, and capabilities reported in its
+catalog metadata. Discovery does not download, load, select, or save a model.
+**Use detected services** selects a suggested routing mode for review; it does
+not save. Use **Save processing settings** to apply your choices.
 Saved selections remain available when a service is offline; manual model entry
 is available under the dropdown for advanced setups.
 
-**Follow GPU Control selection (adam:latest)** retains the desktop utility's
+**Host default (adam:latest)** retains the desktop utility's
 model selection behavior. Selecting another Ollama name pins ADAM to that model
 without changing the GPU utility's alias. A large or unloaded model can take
 longer than the remote timeout and fall back to the Pi on its first request.
-One **Where to run** preference covers transcription and conversation, using one
-GPU computer address without a port. Advanced settings contain the service ports
+**Where to run** supports Pi only, a model host for both services, or a model host
+for conversation with recognition on the Pi. Use **Model host for conversation;
+Pi for speech recognition** for a phone running only Ollama. Saving this mode
+keeps recognition local, including after a restart. It also correctly represents
+an existing conversation-only configuration created by the per-service APIs.
+Enter the model host address without a port. Advanced settings contain service ports
 (8000 for speech, 11434 for conversation), timeouts and optional speech API key.
 Piper speaking voice always stays on the Pi. Local fallback model settings are
-preserved when changing GPU models. Settings for both routes commit together.
+preserved when changing host models. Settings for both routes commit together.
 The authenticated `/api/processing/settings` API supports this combined form;
-the older per-service APIs remain available for existing integrations.
+the older per-service APIs remain available for existing integrations. The
+combined API accepts `host_url`; `gpu_url` remains a compatibility alias.
+`mode=conversation_only` selects remote conversation and local STT.
+Authenticated `POST /api/processing/capabilities` checks Ollama `/api/tags` and
+`/api/ps`, and Speaches `/v1/models`, with bounded, nonredirecting requests.
+An unavailable service is reported independently and does not change routing or
+trigger failure cooldowns. A saved speech key is reused only for its exact URL.
+No incoming host registration endpoint or phone-side agent is required.
+See [phone hosting](../deploy/model-host/phone/README.md).
 
 ## Voice behavior
 

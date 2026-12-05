@@ -33,6 +33,7 @@ from .command_reply import command_reply
 from .context_actions import resolve as resolve_context_action
 from .intent_preview import add_intent_preview_routes
 from .map_lights import MapLights, add_map_light_routes
+from .pairing import add_pairing_routes
 
 
 class Credentials(BaseModel):
@@ -80,6 +81,7 @@ class Fleet:
         self.login_attempts = {}
         self.router = APIRouter()
         self.routes()
+        self.pairing = add_pairing_routes(self.router, state, self.url)
         self.text_commands = TextCommands(self)
         self.status_queries = StatusQueries(self)
         add_intercom_routes(self.router, self.intercom)

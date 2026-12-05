@@ -34,7 +34,7 @@ can execute commands; partial audio and diagnostic uploads cannot.
 
 For a Pi-only comparison, select **Pi only** on `/models`. The single preference
 covers recognition and conversation; Piper speaking voice always stays local.
-**Prefer GPU, automatically fall back to Pi** uses both services on one GPU host.
+**Model host for both; automatically fall back to Pi** uses both services on one GPU host.
 A failure in either service puts both on the Pi for the shared retry period,
 avoiding a second GPU timeout during the same interaction. The first failure
 can still take the configured timeout (defaults: 3 seconds STT, 6 conversation).

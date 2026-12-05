@@ -117,12 +117,12 @@ class StatusTests(unittest.TestCase):
         with patch('headend.status_queries.catalog_json',side_effect=metadata), \
              patch.object(service, 'answer',side_effect=AssertionError('LLM generated status')):
             result = self.ask('Which brain are you using?')
-            self.assertIn('last conversation used the GPU', result['text'])
+            self.assertIn('last conversation used the model host', result['text'])
             self.assertIn('qwen3.5:9b', result['text'])
             service.last_provider = 'local'
             self.assertIn('last conversation used the Pi', self.ask('Which brain are you using?')['text'])
         self.assertNotIn('gpu-host.local', str(result))
-        self.assertIn('GPU loaded models: adam:latest', result['details'])
+        self.assertIn('Model host loaded models: adam:latest', result['details'])
 
     def test_model_host_failure_does_not_claim_loaded(self):
         service = self.app.state.fleet.conversation

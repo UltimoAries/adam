@@ -30,6 +30,7 @@ stop it immediately).
 | Home timer bar `[X]` → `[OK?]` | 1st tap arms gold `OK?` confirmation for 3 s; 2nd tap cancels the timer (tap bar body to cycle when 3+ active) |
 | **Settings → Home** | Return to the live sky home screen |
 | **Settings → Voice** | Toggle on-device **Hey Adam** wake detection (mute/enable), start a **Talk 8S** Wi-Fi capture, or view head-end pairing/poll status |
+| **Settings → Voice → Pair / Server** | On v34+, enter a private LAN IPv4 address and an eight-digit dashboard code to pair over Wi-Fi |
 | **Settings → Wi-Fi** | Scan 2.4 GHz networks, enter SSID/password, connect, or forget saved credentials |
 | **Settings → Audio** | Play a test chime or 10-second tone, stop playback, or open **MIC TEST** |
 
@@ -51,8 +52,16 @@ Open **Settings → Voice** to manage network voice features on the unit:
   paired head-end (prepended with up to two seconds of rolling history) and
   returns to Home with green listening mist. Tap the center of the screen or
   **Stop** to cancel early.
-- **Head-end endpoint rules:** Units pair over USB from the head-end dashboard
-  (or via `headend config` over serial) using an explicit private LAN origin of
+- **Touchscreen pairing (v34+):** Join Wi-Fi, create a pairing code in the
+  dashboard's **Pair a unit already running ADAM** section, then open
+  **Pair / Server**. Enter the displayed Pi address and eight-digit code using
+  the numeric keypad. `<` deletes a digit, **OK** accepts, and the top arrow
+  cancels an edit. Tap **PAIR** and wait for **Paired - return Home**. If the
+  speaker already has credentials, tap **REPLACE?** within three seconds to
+  confirm replacement. Pairing creates a new speaker entry; an older entry is
+  not automatically removed. See [Touchscreen pairing](TOUCHSCREEN_PAIRING.md).
+- **Head-end endpoint rules:** Units pair from the touchscreen or over USB
+  (including `headend config` over serial) using an explicit private LAN origin of
   the form **`http://<RFC1918-IPv4>:8765`** (for example
   `http://192.168.1.50:8765`). Use a static DHCP reservation or static LAN IPv4
   address for the Raspberry Pi head-end so paired speakers keep reaching it

@@ -8,10 +8,10 @@ This document gives AI coding agents and developers an end-to-end architectural 
 
 ADAM is a local-first voice assistant, paging system, and smart-home controller built from three cooperating tiers on a private LAN. Experimental full-duplex drop-in is implemented in `headend/intercom.py` and `firmware/main/intercom.c`; see [Intercom](docs/INTERCOM.md). SIP is not implemented.
 
-1. **Speaker / Display Units (`firmware/` — ESP-IDF v5.5.x on `esp32s3`, firmware targets `v33-185` and `v33-146`; installed units may run older builds):**
+1. **Speaker / Display Units (`firmware/` — ESP-IDF v5.5.x on `esp32s3`, firmware targets `v34-185` and `v34-146`; installed units may run older builds):**
    - **Target hardware:** **Waveshare ESP32-S3-Touch-LCD-1.85C-BOX V2** (`16 MB` flash, `8 MB` octal PSRAM, `360×360` round ST77916 QSPI LCD, CST816 capacitive touch, ES7210 dual-mic ADC, ES8311 DAC/amp).
    - **Physical orientation:** Operate with the **USB-C port pointing down**. On the rear/side enclosure buttons, the **upper button is `BOOT` (`GPIO0`)** and the **lower button is hardware `RESET`**.
-   - **On-device responsibilities:** Continuous 16 kHz stereo capture over a shared full-duplex I2S bus, local on-device **Hey Adam** wake-word detection (`hey_adam-20261030-c60f0456` via `micro_wake_word` + TFLite Micro), 2-second rolling pre-roll ring buffer, quiet 120 ms trigger cue, chunked silence-ended HTTP audio upload, mono PCM page playback, local monotonic countdown timer bars, touch UI, and the animated sky/weather/LLM-ring home screen.
+   - **On-device responsibilities:** Continuous 16 kHz stereo capture over a shared full-duplex I2S bus, local on-device **Hey Adam** wake-word detection (`hey_adam-20261030-c60f0456` via `micro_wake_word` + TFLite Micro), 2-second rolling pre-roll ring buffer, quiet 120 ms trigger cue, chunked silence-ended HTTP audio upload, mono PCM page playback, local monotonic countdown timer bars, touch UI, and the animated sky/weather/LLM-ring home screen. Firmware v34 adds touchscreen head-end pairing with an eight-digit dashboard code; see [Touchscreen pairing](docs/TOUCHSCREEN_PAIRING.md).
 
    - **Additional target:** The non-suffixed **Waveshare ESP32-S3-Touch-LCD-1.46** uses a 412×412 SPD2010 display/touch controller, PCM5101 speaker output, and one digital microphone on a separate I2S bus. Build with `tools/idf146.ps1` into `firmware/build146`; see [docs/BOARD_146.md](docs/BOARD_146.md). Never cross-flash the targets: GPIO15 is an amplifier enable on the 1.85C V2 and a microphone clock on the 1.46. The physical volume knob limits output independently of the touchscreen volume.
 
@@ -20,10 +20,10 @@ ADAM is a local-first voice assistant, paging system, and smart-home controller 
    - Persists paired units, admin sessions, Home Assistant inventory/tokens, query locations, conversation routing settings, and active countdown timers in SQLite (`headend/data/fleet.sqlite3`).
    - Runs local CPU INT8 `faster-whisper` (`base.en`) STT, persistent warm Piper ONNX TTS workers (`headend/voices.py`), Open-Meteo weather/geocoding caching, Home Assistant REST control/reads, and optional bounded training-archive capture (`headend/training_archive.py`).
 
-3. **Optional LAN GPU Model Host (`deploy/model-host/`):**
+3. **Optional LAN Model Host (`deploy/model-host/`):**
    - Offloads STT to **Speaches** (`deepdml/faster-whisper-large-v3-turbo-ct2`, OpenAI-compatible `:8000/v1`) and conversational LLM replies to **Ollama** (`qwen3.5:9b` / `adam:latest`, `:11434`).
    - `headend/model_services.py` and `headend/conversation.py` enforce short per-request timeouts and 30-second failure cooldowns, automatically falling back to local Pi CPU STT (`base.en`) and local Pi Ollama (`qwen3.5:0.8b`) without dropping requests.
-   - `headend/processing.py` provides one GPU host and processing preference, saves both routes together, and shares their failure cooldown. Piper speaking voice stays local on the Pi.
+   - `headend/processing.py` provides a model host and processing preference, saves both routes together, and supports `conversation_only` for phones running Ollama without STT. The authenticated capability check reads model catalogs and loaded state without changing routes. Both-remote routing shares a failure cooldown. Piper speaking voice stays local on the Pi. See [phone hosting](deploy/model-host/phone/README.md).
 
 ---
 
@@ -104,6 +104,7 @@ Other wake transcripts route through five deterministic stages before touching t
 | `headend/map_lights.py` | Persistent HA-origin-scoped light markers for `/map`, fallback geometry, outdoor bands, live status and bounded light controls; see `docs/MAP_LIGHTS.md` |
 | `headend/map_layout.py` | Optional private PNG and polygon room configuration in ignored `headend/data/maps/`; authenticated artwork access; setup is manual, with image upload and guided layout JSON creation unfinished |
 | `headend/fleet.py` | Auth/setup/login, unit pairing, `/poll`, `/audio` streaming receiver, `/api/pages/*`, 5-stage `transcription_done` router |
+| `headend/pairing.py` | Expiring touchscreen enrollment codes, bounded claims, and durable retry-safe device registration |
 | `headend/state.py` | SQLite schema & thread-safe helpers for `units`, `users`, `logins`, and `pages` |
 | `headend/timers.py` | Spoken/numeric duration parser, SQLite `timers` persistence, `/poll` reconciliation, `/api/timers` routes |
 | `headend/queries.py` | Time/date/world-clock/calendar solver, Open-Meteo forecast/geocoding client, saved locations & per-unit timezones |

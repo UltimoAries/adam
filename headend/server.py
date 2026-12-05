@@ -230,7 +230,8 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
         path = request.url.path
         unit_route = re.fullmatch(r'/api/units/[a-f0-9]{16}/(?:poll|audio|pages/[a-f0-9]{32}/(?:audio|ack))',path)
         worker_route = path == '/api/camera-worker/config' or re.fullmatch(r'/api/camera-worker/[a-f0-9]{16}/(?:observation|preview)', path)
-        public = path=='/api/health' or path.startswith('/api/auth/') or unit_route or worker_route
+        pairing_route = path == '/api/pairing/claim' and request.method == 'POST'
+        public = path=='/api/health' or path.startswith('/api/auth/') or unit_route or worker_route or pairing_route
         if require_auth and path.startswith('/api/') and not public and not state.authenticated(request.cookies.get('voice_session')):
             return JSONResponse({'detail':'Sign in to the head-end.'},status_code=401)
         response = await call_next(request)

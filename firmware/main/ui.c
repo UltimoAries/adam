@@ -16,11 +16,14 @@
 
 enum { BG=0x030810, CARD=0x102535, EDGE=0x214458, WHITE=0xE9F4FA,
        MUTED=0x83A3B6, CYAN=0x40D9DC, GOLD=0xF4BC62 };
-typedef enum { HOME, SETTINGS, WIFI, KEYBOARD, FORGET, NETWORKS, AUDIO, MICROPHONE, VOICE } page_t;
+typedef enum { HOME, SETTINGS, WIFI, KEYBOARD, FORGET, NETWORKS, AUDIO, MICROPHONE, VOICE, PAIRING, NUMBERPAD } page_t;
 static page_t page;
 static space_state_t home_scene;
 static char draft_ssid[33],draft_password[65],edit[65],notice[40];
 static bool editing_password;
+static char pair_ip[16],pair_code[9];
+static bool editing_code;
+static int64_t replace_until;
 static unsigned keyboard_mode,tap_count;
 static unsigned network_page;
 static int highlight;
@@ -97,11 +100,12 @@ void ui_page(bool settings)
 {
     page=settings?SETTINGS:HOME; notice[0]=0;
     memset(edit,0,sizeof(edit)); memset(draft_password,0,sizeof(draft_password));
+    memset(pair_code,0,sizeof(pair_code));replace_until=0;
     controls_until=0;
 }
 const char *ui_name(void)
 {
-    static const char *const names[]={"home","settings","wifi","keyboard","forget","networks","audio","microphone","voice"};
+    static const char *const names[]={"home","settings","wifi","keyboard","forget","networks","audio","microphone","voice","pairing","numberpad"};
     return names[page];
 }
 void ui_status(void)
@@ -109,7 +113,7 @@ void ui_status(void)
     char ip[20]; network_ip(ip,sizeof(ip));
     printf("OK ui page=%s volume=%d brightness=%d wifi=%s ip=%s taps=%u keyboard=%u field=%s scan=%s networks=%u list_page=%u event_stack_min=%u controls=%d scene=%s\n",
            ui_name(),preference_volume(),preference_brightness(),network_state(),ip[0]?ip:"none",
-           tap_count,keyboard_mode,editing_password?"password":"ssid",network_scan_state(),network_scan_count(),network_page,network_event_stack_min(),page!=HOME || esp_timer_get_time()<controls_until,
+           tap_count,keyboard_mode,page==NUMBERPAD?(editing_code?"pair_code":"pair_ip"):editing_password?"password":"ssid",network_scan_state(),network_scan_count(),network_page,network_event_stack_min(),page!=HOME || esp_timer_get_time()<controls_until,
            page==HOME?(home_scene==SPACE_LISTENING?"listening":home_scene==SPACE_PLAYING?"playing":"idle"):"menu");
 }
 void ui_render(int64_t now)
@@ -168,14 +172,32 @@ void ui_render(int64_t now)
             button(76,149,208,42,"TALK 8S",CYAN);
             button(76,205,100,38,"STOP",GOLD);
             button(184,205,100,38,wake_enabled()?"WAKE ON":"WAKE OFF",CYAN);
-            centered(180,251,1,MUTED,wake_label());
-            centered(180,265,1,MUTED,"Local wake test");
+            button(92,251,176,32,"PAIR / SERVER",WHITE);
         } else {
             rounded(76,113,208,60,10,EDGE); rounded(77,114,206,58,9,CARD);
             centered(180,125,2,CYAN,"Wi-Fi"); centered(180,153,1,MUTED,network_state());
             button(76,191,100,40,"HOME",WHITE); button(184,191,100,40,"VOICE",CYAN);
             button(92,241,176,32,"AUDIO",CYAN);
         }
+    } else if (page==PAIRING) {
+        arrow(true);centered(180,72,2,WHITE,"HEAD-END SETUP");
+        centered(180,98,1,MUTED,"PI LAN ADDRESS");
+        button(82,111,196,38,pair_ip[0]?pair_ip:"Enter IP",WHITE);
+        centered(180,162,1,MUTED,"8-DIGIT DASHBOARD CODE");
+        button(82,175,196,38,pair_code[0]?pair_code:"Enter code",WHITE);
+        button(92,232,176,38,now<replace_until?"REPLACE?":"PAIR",now<replace_until?GOLD:CYAN);
+        centered(180,283,1,MUTED,headend_pair_status());
+        centered(180,305,1,MUTED,"Create code on ADAM dashboard");
+    } else if (page==NUMBERPAD) {
+        arrow(true);centered(180,67,2,WHITE,editing_code?"PAIRING CODE":"PI ADDRESS");
+        rounded(82,90,196,32,6,CARD);centered(180,100,2,CYAN,edit[0]?edit:"_");
+        const char *keys="123456789.0<";
+        for (unsigned i=0;i<12;++i) {
+            char key[2]={keys[i],0};
+            if (editing_code && i==9) continue;
+            button(82+(i%3)*68,130+(i/3)*38,60,32,key,WHITE);
+        }
+        button(140,297,80,32,"OK",CYAN);
     } else if (page==WIFI) {
         arrow(true); centered(180,72,2,WHITE,"Wi-Fi");
         field(108,"NETWORK NAME",draft_ssid);
@@ -282,7 +304,31 @@ void ui_touch(const touch_event_t *event,int64_t now)
             return; // First touch reveals controls without changing a level or page.
         }
     }
-    if (page==KEYBOARD) {
+    if (page==PAIRING) {
+        if (inside(x,y,142,5,76,60)) { memset(pair_code,0,sizeof(pair_code));replace_until=0;page=VOICE;return; }
+        if (inside(x,y,82,111,196,38) || inside(x,y,82,175,196,38)) {
+            editing_code=y>=175;replace_until=0;
+            snprintf(edit,sizeof(edit),"%s",editing_code?pair_code:pair_ip);page=NUMBERPAD;
+        } else if (inside(x,y,92,232,176,38)) {
+            if (headend_is_configured() && now>=replace_until) replace_until=now+3000000;
+            else { replace_until=0;headend_pair(pair_ip,pair_code); }
+        }
+        return;
+    } else if (page==NUMBERPAD) {
+        if (inside(x,y,142,5,76,60)) { memset(edit,0,sizeof(edit));page=PAIRING;return; }
+        if (inside(x,y,140,297,80,32)) {
+            if (editing_code) snprintf(pair_code,sizeof(pair_code),"%.8s",edit);
+            else snprintf(pair_ip,sizeof(pair_ip),"%.15s",edit);
+            memset(edit,0,sizeof(edit));page=PAIRING;return;
+        }
+        const char *keys="123456789.0<";
+        for (unsigned i=0;i<12;++i) if (inside(x,y,82+(i%3)*68,130+(i/3)*38,60,32)) {
+            size_t n=strlen(edit);
+            if (i==11) { if (n) edit[n-1]=0; }
+            else if (!(editing_code && i==9) && n<(editing_code?8:15)) { edit[n]=keys[i];edit[n+1]=0; }
+            return;
+        }
+    } else if (page==KEYBOARD) {
         if (inside(x,y,142,5,76,60)) { memset(edit,0,sizeof(edit)); page=WIFI; return; }
         if (y>=264 && y<300) {
             if (x>=54 && x<111) keyboard_mode=(keyboard_mode+1)%4;
@@ -364,6 +410,10 @@ void ui_touch(const touch_event_t *event,int64_t now)
             if (inside(x,y,76,149,208,42)) { if (headend_start(NULL)) ui_page(false); }
             else if (inside(x,y,76,205,100,38)) headend_stop();
             else if (inside(x,y,184,205,100,38)) wake_enable(!wake_enabled());
+            else if (inside(x,y,92,251,176,32)) {
+                headend_pair_address(pair_ip,sizeof(pair_ip));memset(pair_code,0,sizeof(pair_code));
+                replace_until=0;page=PAIRING;
+            }
         }
         else if (page==SETTINGS) {
             if (inside(x,y,76,110,208,66)) open_wifi();
