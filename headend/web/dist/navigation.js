@@ -1,9 +1,9 @@
 'use strict';
 (() => {
   const pages = [
-    ['/', 'Home'], ['/map', 'Map'], ['/home-assistant', 'Device inventory'],
+    ['/', 'Home'], ['/devices', 'Devices'], ['/map', 'Map'], ['/home-assistant', 'Device inventory'],
     ['/queries', 'Information & sources'], ['/voices', 'Voices'], ['/cameras', 'Cameras'],
-    ['/models', 'Model services'], ['/training', 'Training archive'], ['/bench', 'Audio bench'],
+    ['/users', 'Users & access'], ['/account', 'My account'], ['/models', 'Model services'], ['/training', 'Training archive'], ['/bench', 'Audio bench'],
   ];
   const host = document.querySelector('[data-adam-navigation]');
   if (!host) return;
@@ -18,6 +18,14 @@
     if (path === location.pathname) link.setAttribute('aria-current', 'page');
     links.append(link);
   }
+  fetch('/api/auth/status').then(r=>r.json()).then(auth=>{
+    if(!auth.authenticated)return;
+    const user=auth.user;
+    if(!user)return;
+    const allowed=user.must_change_password?['/account']:user.role==='admin'?pages.map(p=>p[0]):['/devices','/map','/account'];
+    for(const link of links.children)link.hidden=!allowed.includes(new URL(link.href).pathname);
+    brand.href=user.must_change_password?'/account':user.role==='admin'?'/':'/devices';
+  }).catch(()=>{});
   menu.append(button, links); host.append(brand, label, menu);
   document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && menu.open) { menu.open = false; button.focus(); } });

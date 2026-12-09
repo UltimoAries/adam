@@ -51,6 +51,44 @@ class MapLightTests(unittest.TestCase):
         self.assertEqual(self.room('kitchen')['state'], 'unassigned')
         self.assertEqual(self.actions, [])
 
+    def test_lamp_detection_uses_display_name_whole_words_only(self):
+        for name, expected in (('Bedside Lamp 1', True), ('Bedroom lAmP 2', True),
+                               ('Reading lamps', True), ('Desk-lamp', True),
+                               ('Bedroom Light', False), ('Lamplight', False),
+                               ('Lampstead ceiling', False)):
+            with self.subTest(name=name):
+                self.save('light.lounge', name=name, aliases=['Lamp'])
+                light = next(d for d in self.view()['devices'] if d['entity_id'] == 'light.lounge')
+                self.assertEqual(light['is_lamp'], expected)
+        self.rows[0]['attributes']['friendly_name'] = 'Table Lamp'
+        self.refresh()
+        self.save('light.lounge', name='')
+        self.assertTrue(next(d for d in self.view()['devices'] if d['entity_id'] == 'light.lounge')['is_lamp'])
+        self.save('switch.lounge_led', name='Floor Lamp')
+        self.assertNotIn('switch.lounge_led', {d['entity_id'] for d in self.view()['devices']})
+        self.assertEqual(self.actions, [])
+
+    def test_lamp_rename_and_unavailability_preserve_placement_and_summary(self):
+        self.save('light.lounge', name='Reading Lamp')
+        self.assertEqual(self.place().status_code, 200)
+        self.rows[0]['state'] = 'on'; self.rows[0]['attributes']['brightness'] = 64
+        self.now += 5
+        lamp = next(d for d in self.view()['devices'] if d['entity_id'] == 'light.lounge')
+        self.assertTrue(lamp['is_lamp'])
+        self.assertAlmostEqual(lamp['brightness'], 64/255, places=3)
+        self.assertEqual(self.room()['on_count'], 1)
+        coordinates = lamp['x'], lamp['y'], lamp['room_id']
+        self.save('light.lounge', name='Reading Light')
+        normal = next(d for d in self.view()['devices'] if d['entity_id'] == 'light.lounge')
+        self.assertFalse(normal['is_lamp'])
+        self.assertEqual((normal['x'], normal['y'], normal['room_id']), coordinates)
+        self.save('light.lounge', name='Reading Lamp', enabled=False)
+        unavailable = next(d for d in self.view()['devices'] if d['entity_id'] == 'light.lounge')
+        self.assertTrue(unavailable['is_lamp'])
+        self.assertEqual((unavailable['state'], unavailable['brightness'], unavailable['assignable']), ('unavailable', 0, False))
+        self.assertEqual((unavailable['x'], unavailable['y'], unavailable['room_id']), coordinates)
+        self.assertEqual(self.actions, [])
+
     def test_any_on_lights_room_and_all_off_darken_it(self):
         self.place(); self.place('light.bedroom')
         self.assertEqual(self.room()['state'], 'off')
@@ -289,25 +327,27 @@ class MapLightTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/map/background').status_code, 401)
         self.assertEqual(self.actions, [])
 
-    def test_outdoor_placements_preserve_interiors_and_reject_image_overlap(self):
+    def test_generated_bands_are_absent_and_legacy_markers_become_unplaced(self):
         self.private_layout()
         self.map.__init__(self.app.state.auth, self.service)
         self.assertEqual(self.place(room='test_room').status_code, 200)
         layout = self.view()['layout']
-        for room, x, y in (('outdoor_back', 950, -40), ('outdoor_front', 50, 740),
-                           ('outdoor_back', -30, 200), ('outdoor_front', 1030, 600)):
-            body = dict(room_id=room, x=x, y=y, version=self.view()['version'])
-            result = self.client.put('/api/map/lights/light.bedroom', json=body)
-            self.assertEqual(result.status_code, 200, result.text)
-            self.assertEqual(self.client.put('/api/map/lights/light.bedroom', json={**body, 'x':500, 'y':350}).status_code, 422)
+        self.assertEqual(self.place('light.bedroom','outdoor_front').status_code,422)
+        with self.map.state.db() as db:
+            db.execute('INSERT INTO map_light_placements(origin,layout,entity_id,room_id,name,x,y) VALUES(?,?,?,?,?,?,?)',
+                       (self.service.settings().url,layout,'light.bedroom','outdoor_front','Bedroom',500,738))
         self.map.__init__(self.app.state.auth, self.service)
         snapshot = self.view()
         self.assertEqual(snapshot['layout'], layout)
-        self.assertEqual(snapshot['viewport'], dict(x=-60, y=-75, width=1120, height=850))
+        self.assertEqual(snapshot['viewport'], dict(x=0, y=0, width=1000, height=700))
+        self.assertEqual([r['id'] for r in snapshot['rooms']],['test_room'])
         inside = next(d for d in snapshot['devices'] if d['entity_id']=='light.lounge')
         self.assertEqual((inside['room_id'], inside['x'], inside['y']), ('test_room', 50, 50))
         outside = next(d for d in snapshot['devices'] if d['entity_id']=='light.bedroom')
-        self.assertEqual((outside['room_id'], outside['x'], outside['y']), ('outdoor_front', 1030, 600))
+        self.assertEqual((outside['room_id'], outside['x'], outside['y']), (None,None,None))
+        self.assertTrue(outside['assignable'])
+        with self.map.state.db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM map_light_placements WHERE layout=?',(layout,)).fetchone()[0],2)
         self.assertEqual(self.actions, [])
 
     def test_invalid_private_layout_does_not_break_headend_or_expose_paths(self):

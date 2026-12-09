@@ -1,16 +1,20 @@
 """Persistent floor-plan markers, live light status, and bounded HA controls."""
 import math
+import re
 import threading
 import time
 import uuid
+import asyncio
+import hashlib
+import json
 
-from fastapi import HTTPException
+from fastapi import Request, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .home_assistant import DeviceAction, HomeAssistantUnavailable
 from .ha_devices import controls
-from .map_layout import contains, load_private_layout
+from .map_layout import contains, load_private_layout, validate_zones, validated_png, MAX_IMAGE
 
 
 # Reference layout from the maintainer's map-tap-control prototype. Keep the
@@ -42,11 +46,19 @@ class LightAction(DeviceAction):
     version: str = Field(min_length=1, max_length=60)
 
 
+class LayoutUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    version: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=80)
+    rooms: list[dict] = Field(min_length=1, max_length=40)
+    image_base64: str | None = Field(default=None, max_length=MAX_IMAGE*4//3+4)
+
+
 class MapLights:
     def __init__(self, state, home_assistant, clock=time.monotonic, wall_clock=time.time):
         self.state, self.ha = state, home_assistant
         self.clock, self.wall_clock = clock, wall_clock
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.instance = uuid.uuid4().hex
         self.cached = None
         self.layout_error = ''
@@ -55,28 +67,7 @@ class MapLights:
         except ValueError as exc:
             custom = None
             self.layout_error = str(exc)
-        self.layout = custom['id'] if custom else LAYOUT
-        self.image = custom['image'] if custom else None
-        self.name = custom['name'] if custom else 'Reference layout'
-        self.aspect_ratio = custom['aspect_ratio'] if custom else 10/7
-        self.rooms = {r['id']: r for r in custom['rooms']} if custom else {
-            key: dict(id=key, name=name, bounds=BOUNDS[key],
-                      anchor=[BOUNDS[key]['x']+BOUNDS[key]['width']/2, BOUNDS[key]['y']+BOUNDS[key]['height']/2])
-            for key, name in ROOMS}
-        self.viewport = dict(x=0, y=0, width=1000, height=700)
-        if custom:
-            # Extend the canvas without moving interior geometry or changing its
-            # placement key. Outdoor bands never overlap the original image.
-            self.viewport = dict(x=-60, y=-75, width=1120, height=850)
-            for key, name, points, anchor in (
-                ('outdoor_back', 'Back outside', [[-60,-75],[1060,-75],[1060,350],[1000,350],[1000,0],[0,0],[0,350],[-60,350]], [500,-38]),
-                ('outdoor_front', 'Front outside', [[-60,350],[0,350],[0,700],[1000,700],[1000,350],[1060,350],[1060,775],[-60,775]], [500,738]),
-            ):
-                if key in self.rooms:
-                    continue
-                xs, ys = zip(*points)
-                self.rooms[key] = dict(id=key, name=name, points=points, anchor=anchor, outdoor=True,
-                                      bounds=dict(x=min(xs), y=min(ys), width=max(xs)-min(xs), height=max(ys)-min(ys)))
+        self.configure_layout(custom)
         with state.db() as db:
             db.execute('''CREATE TABLE IF NOT EXISTS map_light_placements (
                 origin TEXT NOT NULL, layout TEXT NOT NULL, entity_id TEXT NOT NULL,
@@ -100,9 +91,82 @@ class MapLights:
                     db.execute('UPDATE map_light_placements SET x=?,y=? WHERE origin=? AND layout=? AND entity_id=?',
                                (x, y, row['origin'], LAYOUT, row['entity_id']))
 
+    def configure_layout(self, custom):
+        self.layout = custom['id'] if custom else LAYOUT
+        self.image = custom['image'] if custom else None
+        self.name = custom['name'] if custom else 'Reference layout'
+        self.aspect_ratio = custom['aspect_ratio'] if custom else 10/7
+        self.rooms = {r['id']: r for r in custom['rooms']} if custom else {
+            key: dict(id=key, name=name, bounds=BOUNDS[key],
+                      anchor=[BOUNDS[key]['x']+BOUNDS[key]['width']/2, BOUNDS[key]['y']+BOUNDS[key]['height']/2])
+            for key, name in ROOMS}
+        self.viewport = dict(x=0, y=0, width=1000, height=700)
+
     def version(self):
         # Reject an old browser's placement after HA changes or a server restart.
         return f'{self.instance}:{self.ha.revision}'
+
+    def save_layout(self, options):
+        try:
+            zones = validate_zones(options.rooms)
+            name = options.name.strip()
+            if not name:
+                raise ValueError('Give the map a name.')
+            artwork = validated_png(options.image_base64) if options.image_base64 is not None else None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        with self.lock, self.ha.lock:
+            if options.version != self.version():
+                raise HTTPException(409, 'The map or device settings changed. Cancel and reopen Map maker before saving.')
+            if artwork is None and self.image is None:
+                raise HTTPException(422, 'Upload a layout picture first.')
+            folder = self.state.directory / 'maps'
+            folder.mkdir(exist_ok=True)
+            filename = ('upload-'+hashlib.sha256(artwork[0]).hexdigest()+'.png') if artwork else self.image.name
+            document = dict(name=name, image=filename, rooms=zones, revision=uuid.uuid4().hex)
+            raw = json.dumps(document, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            if len(raw) > 65536:
+                raise HTTPException(422, 'Map geometry is too large. Use fewer corners.')
+            layout_id = 'private-'+hashlib.sha256(raw).hexdigest()[:20]
+            # Commit the new placement set BEFORE publishing its config. A failed
+            # write or crash leaves the previous config and placements usable.
+            pending = folder / ('layout-'+uuid.uuid4().hex+'.tmp')
+            pending_image = folder / ('image-'+uuid.uuid4().hex+'.tmp')
+            try:
+                if artwork:
+                    image_path = folder / filename
+                    if image_path.is_symlink():
+                        raise OSError('Unsafe image path')
+                    pending_image.write_bytes(artwork[0])
+                    pending_image.replace(image_path)
+                pending.write_bytes(raw)
+                reassigned = unplaced = kept = 0
+                origin = self.ha.settings().url
+                with self.state.db() as db:
+                    rows = db.execute('SELECT * FROM map_light_placements WHERE layout=?', (self.layout,)).fetchall()
+                    for row in rows:
+                        candidates = [r for r in zones if contains(r['points'], row['x'], row['y'])]
+                        # Keep boundary markers in their existing zone if possible.
+                        room = next((r for r in candidates if r['id'] == row['room_id']), candidates[0] if candidates else None)
+                        if room:
+                            db.execute('INSERT INTO map_light_placements(origin,layout,entity_id,room_id,name,x,y) VALUES(?,?,?,?,?,?,?)',
+                                       (row['origin'], layout_id, row['entity_id'], room['id'], row['name'], row['x'], row['y']))
+                            if row['origin'] == origin:
+                                kept += 1
+                                reassigned += room['id'] != row['room_id']
+                        elif row['origin'] == origin:
+                            unplaced += 1
+                pending.replace(folder / 'layout.json')
+                self.configure_layout(load_private_layout(self.state.directory))
+                self.layout_error = ''
+                self.instance = uuid.uuid4().hex
+                self.cached = None
+            except OSError:
+                raise HTTPException(503, 'The map could not be saved. Check available disk space and try again.') from None
+            finally:
+                pending.unlink(missing_ok=True)
+                pending_image.unlink(missing_ok=True)
+            return dict(saved=True, kept=kept, reassigned=reassigned, unplaced=unplaced)
 
     @staticmethod
     def eligible(row):
@@ -110,6 +174,10 @@ class MapLights:
                 and row['enabled'] and row['present'])
 
     def place(self, entity_id, options):
+        with self.lock:
+            return self._place(entity_id, options)
+
+    def _place(self, entity_id, options):
         if options.room_id is not None and options.room_id not in self.rooms:
             raise HTTPException(422, 'Choose a room in this map.')
         if not entity_id.startswith('light.') or len(entity_id) > 160:
@@ -199,7 +267,13 @@ class MapLights:
                     brightness_known = type(brightness) in (int, float) and math.isfinite(brightness) and 0 <= brightness <= 255
                     if not brightness_known:
                         brightness = 255
-                    devices.append(dict(entity_id=key, name=row['name'] if row else placement['name'],
+                    name = row['name'] if row else placement['name']
+                    # Retain old generated-band records for recovery, but expose
+                    # them as unplaced when their zone is absent from this map.
+                    if placement and placement['room_id'] not in self.rooms:
+                        placement = None
+                    devices.append(dict(entity_id=key, name=name,
+                                        is_lamp=bool(re.search(r'\blamps?\b', name, re.IGNORECASE)),
                                         room_id=placement['room_id'] if placement else None,
                                         x=placement['x'] if placement else None, y=placement['y'] if placement else None,
                                         state=status, brightness=round(brightness/255, 3) if status == 'on' else 0,
@@ -223,6 +297,20 @@ class MapLights:
 
 
 def add_map_light_routes(router, service):
+    @router.put('/api/map/layout')
+    async def save_layout(request: Request):
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw)+len(chunk) > MAX_IMAGE*4//3+131072:
+                raise HTTPException(413, 'The layout upload is too large.')
+            raw.extend(chunk)
+        try:
+            options = LayoutUpdate.model_validate_json(raw)
+        except (ValidationError, ValueError):
+            # Do not echo private image bytes or geometry in validation errors.
+            raise HTTPException(422, 'Check the map name, zones, and image size.') from None
+        return await asyncio.to_thread(service.save_layout, options)
+
     @router.get('/api/map/background')
     def background():
         if service.image is None:
@@ -238,5 +326,8 @@ def add_map_light_routes(router, service):
         return service.place(entity_id, options)
 
     @router.post('/api/map/lights/{entity_id}/actions')
-    def action(entity_id: str, options: LightAction):
+    def action(request: Request, entity_id: str, options: LightAction):
+        user = getattr(request.state, 'user', None)
+        if user and user['role'] != 'admin' and (options.action not in ('on', 'off') or options.value is not None):
+            raise HTTPException(403, 'Family controls support on and off only.')
         return service.action(entity_id, options)

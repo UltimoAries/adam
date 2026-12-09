@@ -1,16 +1,19 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ADAM"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="theme-color" content="#000000">
 <title>Map · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/floor-plan.css">
 <link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
-<script src="/assets/floor-plan.js" defer></script></head><body><main>
+<script src="/assets/map-artwork.js" defer></script><script src="/assets/map-maker.js" defer></script><script src="/assets/floor-plan.js" defer></script></head><body><main>
 <nav class="adam-navigation" data-adam-navigation aria-label="Main navigation"></nav>
 <header><div><span class="eyebrow">YOUR HOME, AT A GLANCE</span><h1>Floor plan<span>.</span></h1><p>Select a light. Make yourself at home.</p></div><span id="layoutName" class="badge">Floor plan</span></header>
 <section id="signIn" class="panel auth" hidden><h2>Sign in to view your map</h2><p><a href="/?next=%2Fmap">Sign in to ADAM</a> to place and control lights.</p></section>
+<section id="wallSetup" class="panel" hidden><h2>Set up this wall display</h2><p class="help">The map fades to black after 2½ minutes. Tap once to wake it, then tap a light to control it. This browser will stay signed in with map-only access while in use. You can revoke its session from Users &amp; access.</p><button id="enableWall" class="primary">Enable wall display</button> <a href="/map">Use normal map</a><p class="help">On iPad, set Guided Access &gt; Display Auto-Lock to Never and leave Touch enabled. The black screen keeps the LCD backlight on at your chosen brightness.</p></section>
+<div id="wallControls" hidden><strong>ADAM</strong><span id="wallStatus" role="status">Loading map…</span><button id="darkenWall">Darken screen</button><button id="leaveWall">Sign out</button></div>
 <p id="mapNotice" role="status" aria-live="polite"></p>
 <div id="mapDashboard" hidden>
 <div id="floorWorkspace" class="floor-workspace viewing">
 <section class="panel floor-panel" aria-label="Floor plan">
-<div class="floor-toolbar"><div><span id="layoutSummary" class="eyebrow">YOUR HOME · YOUR LIGHTS</span><p id="mapStatus" role="status">Loading light status…</p></div><button id="moveMode" aria-pressed="false">Edit mode: Off</button></div>
+<div class="floor-toolbar"><div><span id="layoutSummary" class="eyebrow">YOUR HOME · YOUR LIGHTS</span><p id="mapStatus" role="status">Loading light status…</p></div><div class="map-tools"><button id="openMapMaker" hidden>Map maker</button><button id="moveMode" aria-pressed="false">Edit mode: Off</button></div></div>
 <p id="mapHelp" class="help">Click a light marker to switch it on or off. Turn on Edit mode to place or move markers.</p>
 <div id="floorScroll" class="floor-scroll"><div id="floorSurface" class="floor-surface"><img id="floorArtwork" alt="Main floor plan" hidden><svg id="floorSvg" viewBox="0 0 1000 700" preserveAspectRatio="none" role="group" aria-label="Rooms in the floor plan"></svg><div id="lightMarkers"></div></div></div>
 <div class="floor-legend"><span><i data-state="on"></i>On</span><span><i data-state="off"></i>Off</span><span><i data-state="unavailable"></i>Unavailable</span></div>
@@ -28,4 +31,4 @@
 <div id="placementActions" class="placement-actions" hidden><button id="placeLight">Place in this room</button><button id="removeLight" class="secondary">Remove marker</button></div>
 <p id="editHelp" class="help" hidden>Editing changes only the map. Drag or use arrow keys on a marker, or tap a room to place the selected light there. Turn off Edit mode to control lights.</p></div>
 </aside>
-</div></div></main></body></html>
+</div></div></main><button id="wallSleep" type="button" aria-label="Wake ADAM map" hidden></button></body></html>

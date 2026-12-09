@@ -22,8 +22,10 @@ archive.
   links all nine pages. See [MAP_LIGHTS.md](../docs/MAP_LIGHTS.md).
   An optional private PNG and room polygons in `headend/data/maps/` replace the
   reference layout. Artwork requires sign-in and is excluded from source packages.
-  Private maps include front/back outdoor placement bands. Image upload and
-  guided `layout.json` creation remain unfinished; setup currently uses manual files.
+  Private maps use only user-defined zones and automatically blend outer white
+  backgrounds into ADAM's display. **Map maker** lets
+  administrators upload a layout picture, draw/name/edit zones, and save while
+  preserving marker coordinates and reassigning lights to their containing zones.
 - **Model services (`/models`)**: One GPU/Pi preference and installed-model
   dropdowns select speech recognition (Speaches / faster-whisper) and general
   conversation (Ollama) on one GPU computer. Both routes share a failure cooldown
@@ -157,3 +159,15 @@ Without `-Lan` / `--lan`, the server binds to `127.0.0.1:8765` only. Note:
 .\headend\.venv\Scripts\python.exe -m headend path\to\clip.wav
 .\headend\.venv\Scripts\python.exe -m headend path\to\clip.wav --model-dir headend\models\stt\base.en
 ```
+
+### Family access
+
+Use **Menu > Users & access** to create Administrator, Controller, or Viewer
+accounts. See [Family accounts](../docs/USER_ACCOUNTS.md) for provisioning,
+permissions, password changes, and session management.
+
+### iPad wall display
+
+Open `/map?wall=1` for a map-only wall display that goes black after 2 1/2
+minutes and wakes on touch. See [iPad setup](../docs/WALL_DISPLAY.md) for Home
+Screen and Guided Access settings.

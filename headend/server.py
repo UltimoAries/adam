@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -23,6 +23,7 @@ from .device import DeviceBridge, DeviceError
 from .session import Trigger, Utterance
 from .stt import FasterWhisperSTT
 from .state import State
+from .accounts import WALL_SESSION_SECONDS
 from .fleet import Fleet
 from .voices import VoiceService
 from .model_services import ModelServices, RoutedTranscriber, RoutedSpeech, add_model_routes
@@ -231,10 +232,36 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
         unit_route = re.fullmatch(r'/api/units/[a-f0-9]{16}/(?:poll|audio|pages/[a-f0-9]{32}/(?:audio|ack))',path)
         worker_route = path == '/api/camera-worker/config' or re.fullmatch(r'/api/camera-worker/[a-f0-9]{16}/(?:observation|preview)', path)
         pairing_route = path == '/api/pairing/claim' and request.method == 'POST'
-        public = path=='/api/health' or path.startswith('/api/auth/') or unit_route or worker_route or pairing_route
-        if require_auth and path.startswith('/api/') and not public and not state.authenticated(request.cookies.get('voice_session')):
-            return JSONResponse({'detail':'Sign in to the head-end.'},status_code=401)
+        public = path in ('/api/health', '/api/auth/status', '/api/auth/setup', '/api/auth/login', '/api/auth/logout') or unit_route or worker_route or pairing_route
+        user = await asyncio.to_thread(state.identity, request.cookies.get('voice_session'))
+        request.state.user = user
+        if require_auth and path.startswith('/api/') and not public:
+            if not user:
+                return JSONResponse({'detail': 'Sign in to ADAM.'}, status_code=401, headers={'Cache-Control': 'no-store'})
+            own_account = path == '/api/account' or path in ('/api/account/password', '/api/account/wall-display') or path.startswith('/api/account/sessions/')
+            if user['must_change_password'] and not own_account:
+                return JSONResponse({'detail': 'Change your temporary password in My account first.'}, status_code=403)
+            family_read = request.method == 'GET' and path in ('/api/map/lights', '/api/map/background', '/api/family/devices')
+            family_control = request.method == 'POST' and (re.fullmatch(r'/api/map/lights/[^/]+/actions', path) or re.fullmatch(r'/api/family/devices/[^/]+/actions', path))
+            if user.get('wall_display'):
+                wall_read = request.method == 'GET' and path in ('/api/map/lights', '/api/map/background')
+                wall_control = request.method == 'POST' and re.fullmatch(r'/api/map/lights/[^/]+/actions', path) and user['role'] == 'controller'
+                if not wall_read and not wall_control:
+                    return JSONResponse({'detail': 'This wall display can only access the map.'}, status_code=403)
+            if user['role'] != 'admin' and not own_account and not family_read and not (user['role'] == 'controller' and family_control):
+                return JSONResponse({'detail': 'Your account does not have permission for this action.'}, status_code=403)
+        pages = ('/', '/map', '/devices', '/account', '/users', '/bench', '/voices', '/queries', '/home-assistant', '/training', '/models', '/cameras')
+        if user and path in pages:
+            if user.get('wall_display') and path != '/map':
+                return RedirectResponse('/map?wall=1', status_code=303)
+            if user['must_change_password'] and path != '/account':
+                return RedirectResponse('/account', status_code=303)
+            if user['role'] != 'admin' and path not in ('/map', '/devices', '/account'):
+                return RedirectResponse('/devices', status_code=303)
         response = await call_next(request)
+        if user and user.get('wall_display') and path == '/api/auth/status' and request.method == 'GET':
+            response.set_cookie('voice_session', request.cookies['voice_session'], max_age=WALL_SESSION_SECONDS,
+                                httponly=True, samesite='strict', secure=request.url.scheme=='https')
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Cache-Control'] = 'no-store'
         return response
@@ -348,6 +375,15 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
     @app.get('/')
     def index():
         return FileResponse(ROOT / 'web' / 'dist' / 'index.html')
+
+    @app.get('/users')
+    @app.get('/account')
+    def account_page():
+        return FileResponse(ROOT/'web'/'dist'/'accounts.html')
+
+    @app.get('/devices')
+    def family_page():
+        return FileResponse(ROOT/'web'/'dist'/'devices.html')
 
     @app.get('/bench')
     def bench():

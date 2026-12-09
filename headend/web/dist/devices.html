@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Devices · ADAM</title>
+<link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/accounts.css"><link rel="stylesheet" href="/assets/navigation.css">
+<script src="/assets/navigation.js" defer></script><script src="/assets/devices.js" defer></script></head><body><main>
+<nav class="adam-navigation" data-adam-navigation aria-label="Main navigation"></nav>
+<header><div><span class="eyebrow">YOUR HOME</span><h1>Devices<span>.</span></h1><p id="deviceIdentity">Status and simple controls.</p></div><a href="/map">Open floor map</a></header>
+<p id="notice" role="status" aria-live="polite" hidden></p><section id="signIn" class="panel auth" hidden><h2>Sign in to ADAM</h2><p><a href="/?next=%2Fdevices">Continue to sign in</a></p></section>
+<div id="devicesContent" hidden><div id="devicesToolbar"><label for="deviceSearch">Find a device</label><input id="deviceSearch" type="search" placeholder="Search by name"><button id="refreshDevices">Refresh status</button></div><p id="deviceStatus" role="status"></p><div id="deviceList" class="device-grid"></div></div>
+</main></body></html>

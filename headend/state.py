@@ -11,7 +11,10 @@ import time
 import uuid
 
 
-class State:
+from .accounts import Accounts
+
+
+class State(Accounts):
     def __init__(self, directory, clock=time.time):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -30,6 +33,8 @@ class State:
                 CREATE INDEX IF NOT EXISTS pages_unit ON pages(unit_id,state,created);
             ''')
 
+        self.migrate_accounts()
+
     @contextmanager
     def db(self):
         with self.lock:
@@ -40,46 +45,6 @@ class State:
                     yield db
             finally:
                 db.close()
-
-    def configured(self):
-        with self.db() as db:
-            return db.execute('SELECT 1 FROM account').fetchone() is not None
-
-    def setup(self, username, password):
-        if not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', username):
-            raise ValueError('Use 3–40 letters, numbers, dots, underscores or hyphens for the username')
-        if not 12 <= len(password) <= 128:
-            raise ValueError('Use a password of 12–128 characters')
-        salt = secrets.token_bytes(16)
-        digest = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
-        with self.db() as db:
-            if db.execute('SELECT 1 FROM account').fetchone():
-                raise ValueError('An administrator account already exists')
-            db.execute('INSERT INTO account VALUES (1,?,?,?)', (username,salt,digest))
-
-    def login(self, username, password):
-        with self.db() as db:
-            account = db.execute('SELECT * FROM account').fetchone()
-        salt = account['salt'] if account else b'0'*16
-        candidate = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
-        if not account or not hmac.compare_digest(candidate,account['digest']) or username != account['username']:
-            return None
-        token = secrets.token_urlsafe(32)
-        with self.db() as db:
-            db.execute('DELETE FROM logins WHERE expires<=?',(self.clock(),))
-            db.execute('INSERT INTO logins VALUES (?,?)',(hashlib.sha256(token.encode()).hexdigest(),self.clock()+43200))
-        return token
-
-    def authenticated(self, token):
-        if not token:
-            return False
-        with self.db() as db:
-            row = db.execute('SELECT expires FROM logins WHERE token=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
-        return bool(row and row[0]>self.clock())
-
-    def logout(self, token):
-        with self.db() as db:
-            db.execute('DELETE FROM logins WHERE token=?',(hashlib.sha256((token or '').encode()).hexdigest(),))
 
     def add_unit(self, name):
         name = name.strip()

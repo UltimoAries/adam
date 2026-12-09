@@ -34,6 +34,7 @@ from .context_actions import resolve as resolve_context_action
 from .intent_preview import add_intent_preview_routes
 from .map_lights import MapLights, add_map_light_routes
 from .pairing import add_pairing_routes
+from .account_api import add_account_routes, private_body
 
 
 class Credentials(BaseModel):
@@ -92,6 +93,7 @@ class Fleet:
         add_training_routes(self.router,self.archive,self.jobs,self.state)
         add_conversation_routes(self.router,self.conversation)
         add_intent_preview_routes(self.router, self)
+        add_account_routes(self.router, state, self.home_assistant)
         self.map_lights = MapLights(state, self.home_assistant)
         add_map_light_routes(self.router, self.map_lights)
 
@@ -188,17 +190,23 @@ class Fleet:
         @router.get('/api/auth/status')
         async def auth_status(request: Request):
             return dict(configured=self.state.configured(),authenticated=self.state.authenticated(request.cookies.get('voice_session')),
+                        user=self.state.identity(request.cookies.get('voice_session')),
                         setup_local=request.client.host in ('127.0.0.1','::1','testclient'))
 
         @router.post('/api/auth/setup')
-        async def setup(request: Request, options: Credentials):
+        async def setup(request: Request):
+            options = await private_body(request, Credentials)
             if request.client.host not in ('127.0.0.1','::1','testclient'):
                 raise HTTPException(403,'Create the first account through a local connection or SSH tunnel at 127.0.0.1')
             await asyncio.to_thread(self.state.setup,options.username,options.password)
-            return await login(request,options)
+            return await perform_login(request, options)
 
         @router.post('/api/auth/login')
-        async def login(request: Request, options: Credentials):
+        async def login(request: Request):
+            options = await private_body(request, Credentials)
+            return await perform_login(request, options)
+
+        async def perform_login(request, options):
             now, ip = time.monotonic(),request.client.host
             attempts = [t for t in self.login_attempts.get(ip,[]) if now-t<60]
             if len(attempts)>=8:
@@ -206,7 +214,7 @@ class Fleet:
             self.login_attempts[ip] = attempts+[now]
             if len(self.login_attempts)>1000:
                 self.login_attempts = {ip:attempts+[now]}
-            token = await asyncio.to_thread(self.state.login,options.username,options.password)
+            token = await asyncio.to_thread(self.state.login,options.username,options.password,request.headers.get('user-agent', ''))
             if not token:
                 raise HTTPException(401,'Incorrect username or password')
             self.login_attempts.pop(ip,None)

@@ -101,8 +101,8 @@ Other wake transcripts route through five deterministic stages before touching t
 | --- | --- |
 | `headend/server.py` | FastAPI app factory, TrustedHost/Origin CSRF middleware, `/api/health`, `/bench` clip routes, static UI routes |
 | `headend/system_monitor.py` | Five-second cached host CPU/memory and data-drive usage on Home; authenticated `/api/system/resources` |
-| `headend/map_lights.py` | Persistent HA-origin-scoped light markers for `/map`, fallback geometry, outdoor bands, live status and bounded light controls; see `docs/MAP_LIGHTS.md` |
-| `headend/map_layout.py` | Optional private PNG and polygon room configuration in ignored `headend/data/maps/`; authenticated artwork access; setup is manual, with image upload and guided layout JSON creation unfinished |
+| `headend/map_lights.py` | Persistent HA-origin-scoped light markers for `/map`, fallback geometry, saved indoor/outdoor zones, live status and bounded light controls; see `docs/MAP_LIGHTS.md` |
+| `headend/map_layout.py` | Private PNG and polygon validation in ignored `headend/data/maps/`; `map-maker.js` provides authenticated picture upload and named zone editing; layout saves migrate marker positions before atomic activation |
 | `headend/fleet.py` | Auth/setup/login, unit pairing, `/poll`, `/audio` streaming receiver, `/api/pages/*`, 5-stage `transcription_done` router |
 | `headend/pairing.py` | Expiring touchscreen enrollment codes, bounded claims, and durable retry-safe device registration |
 | `headend/state.py` | SQLite schema & thread-safe helpers for `units`, `users`, `logins`, and `pages` |
