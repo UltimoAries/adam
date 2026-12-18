@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"build":"node build.mjs"},"dependencies":{"uww.js":"0.2.1","esbuild":"0.25.12"}}

@@ -19,12 +19,12 @@
     finally{reading=false;render();if(active)timer=setTimeout(refresh,10000);}
   }
   async function control(device,action){
-    if(busy||reading||!active)return;busy=true;clearTimeout(timer);render();notice('Sending command…');
-    try{const result=await api('/api/family/devices/'+encodeURIComponent(device.entity_id)+'/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});notice(result.text);devices=devices.map(d=>d.entity_id===device.entity_id?{...d,state:result.state||'unavailable'}:d);}
+    if(busy||reading||!active)return;const playAnswer=window.replyAudio.begin();$('devicePlayback').replaceChildren();busy=true;clearTimeout(timer);render();notice('Sending command…');
+    try{const result=await api('/api/family/devices/'+encodeURIComponent(device.entity_id)+'/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});notice(result.text);playAnswer($('devicePlayback'),result);devices=devices.map(d=>d.entity_id===device.entity_id?{...d,state:result.state||'unavailable'}:d);}
     catch(error){notice(error.message+' Check device status before trying again.');}
     finally{busy=false;render();timer=setTimeout(refresh,5000);}
   }
   $('deviceSearch').oninput=render;$('refreshDevices').onclick=refresh;
   document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden){devices=devices.map(d=>({...d,state:'unavailable',actions:[]}));render();}else refresh();});
-  fetch('/api/auth/status').then(r=>r.json()).then(auth=>{if(!auth.authenticated){$('signIn').hidden=false;return;}if(auth.user.must_change_password){location.replace('/account');return;}active=true;$('devicesContent').hidden=false;$('deviceIdentity').textContent=auth.user.role==='viewer'?'View-only access.':'Monitor devices and switch them on or off.';return refresh();}).catch(e=>notice(e.message));
+  fetch('/api/auth/status').then(r=>r.json()).then(auth=>{if(!auth.authenticated){$('signIn').hidden=false;return;}if(auth.user.must_change_password){location.replace('/account');return;}$('deviceAudio').hidden=auth.user.role==='viewer';if(auth.user.role==='controller')window.replyAudio.useDeviceVoice();active=true;$('devicesContent').hidden=false;$('deviceIdentity').textContent=auth.user.role==='viewer'?'View-only access.':'Monitor devices and switch them on or off.';return refresh();}).catch(e=>notice(e.message));
 })();

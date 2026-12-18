@@ -139,7 +139,8 @@ Replace each example name with the device's Adam name, HA name or alias.
 - "Turn on the bedroom and back porch lights." / "Turn off Bedroom, close Garage Door and lock Front Door."
 
 Matching is local and exact-name based. One utterance may hold up to four
-device actions or status checks, joined by "and", "then" or commas, or sharing
+device actions or status checks after expanding groups, joined by "and", "then"
+or commas, or sharing
 one verb ("turn on A and B lights"). Compound commands fail closed: if any part
 names an unknown or ambiguous device, has an unsupported value, conflicts with
 another part on the same device, or contains a negation, **no** command is sent
@@ -147,6 +148,35 @@ and the reply names the problem. Actions run in spoken order and the replies are
 combined into one short sentence. Pronouns, arbitrary service names and general
 conversation are not handled. HA receives only the bounded service call and
 entity target, not the transcript or microphone audio.
+
+### Numbered lamps and explicit sequences
+
+On/off commands recognize numbered light entities such as **Living Room Lamp 1**
+and **Living Room Lamp 2** from their enabled spoken names. Number words from
+one through ten match digits; `living lamp` is equivalent to `living room lamp`,
+and compact forms such as `bedroomlamp` are accepted. No aliases need to be added
+to Home Assistant for these forms.
+
+- `Turn on living room lamp one` selects only lamp 1.
+- `Turn on living lamp 1 and 2` expands the shared name to both numbered lamps.
+- `Turn off living room lamp` or `Turn off bedroomlamp` selects the numbered
+  lamps in that family. Singular and plural lamp wording work the same way.
+- `Turn off living room lamp, then turn on living lamp 1 and 2` sends four
+  ordered actions: off 1, off 2, on 1, on 2. The final state is both on.
+
+Family expansion applies only to on/off commands and `light` entities. It does
+not group brightness, locks, other device types, or a separate device named
+**Living Room Light**. A family must contain at least two distinct numbered
+lamps. Ambiguous numbers, a conflicting literal unnumbered device, or a missing,
+disabled, unimported or unavailable member block the group. The four-action
+limit includes every expanded lamp action across the entire request.
+
+An explicit `then` or `and then` permits consecutive on/off stages for the same
+light. Contradictory actions joined only by `and` or a comma remain rejected.
+All targets and supported values are checked before execution. Each step uses
+the existing live readback; an unavailable or unconfirmed step stops the rest
+of an explicit sequence. Earlier actions can already have completed, and are
+not rolled back or retried. There is no added delay between successful stages.
 
 ## Delivery and command behavior
 
@@ -189,7 +219,7 @@ conversation. Adjacent `on` and positive brightness requests for one light
 are combined into one `turn_on` call with `brightness_pct`, so there is no
 intermediate on command. Both clauses still count toward the four-clause
 limit. Unsupported dimming, out-of-range values, `on` plus zero brightness,
-opposing on/off actions, and conflicting brightness values reject the entire
+opposing on/off actions without an explicit `then`, and conflicting brightness values reject the entire
 plan before execution. The combined result retains the device identity for
 the next spoken follow-up.
 

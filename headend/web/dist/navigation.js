@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const pages = [
-    ['/', 'Home'], ['/devices', 'Devices'], ['/map', 'Map'], ['/home-assistant', 'Device inventory'],
+    ['/', 'Home'], ['/devices', 'Devices'], ['/map', 'Map'], ['/kiosk', 'Voice kiosk'], ['/home-assistant', 'Device inventory'],
     ['/queries', 'Information & sources'], ['/voices', 'Voices'], ['/cameras', 'Cameras'],
     ['/users', 'Users & access'], ['/account', 'My account'], ['/models', 'Model services'], ['/training', 'Training archive'], ['/bench', 'Audio bench'],
   ];

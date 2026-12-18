@@ -2,6 +2,7 @@
 (() => {
   const node = id => document.getElementById(id);
   let units = [], signature = '', pending = null, timer = null, generation = 0;
+  let playAnswer = window.replyAudio.attach;
   const saved = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
   const save = (key, value) => { try { value == null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, value); } catch {} };
   const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
@@ -35,6 +36,7 @@
     const heading = document.createElement('strong'); heading.textContent = pending?.text || result.text || 'Command';
     const answer = document.createElement('p'); answer.textContent = reply.text || reply.error || 'No answer was returned.';
     item.append(heading, answer);
+    playAnswer(item, reply);
     if (reply.delivery_error) { const note = document.createElement('p'); note.textContent = reply.delivery_error; item.append(note); }
     if (reply.error && reply.text) { const note = document.createElement('p'); note.textContent = reply.error; item.append(note); }
     if (reply.details?.length) {
@@ -71,12 +73,13 @@
     event.preventDefault(); if (pending) return;
     const text = node('commandText').value.trim(); if (!text) return;
     // getRandomValues works on LAN HTTP as well as HTTPS; randomUUID need not.
+    playAnswer = window.replyAudio.begin();
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     pending = {request_id:Array.from(bytes, b => b.toString(16).padStart(2,'0')).join(''), text,
       context_id:contextId, unit_id:node('commandUnit').value || null, speak_reply:node('commandSpeak').checked};
     save('adam.pendingCommand', JSON.stringify(pending)); controls(); status('Sending…'); check(true);
   });
-  node('commandRetry').onclick = () => check(true);
+  node('commandRetry').onclick = () => { playAnswer = window.replyAudio.begin(); check(true); };
   node('commandUnit').onchange = () => { save('adam.commandUnit', node('commandUnit').value); controls(); };
   window.renderCommands = rows => {
     units = rows;
@@ -90,11 +93,12 @@
     }
     if (!pending && saved('adam.pendingCommand')) {
       try { pending = JSON.parse(saved('adam.pendingCommand')); } catch { save('adam.pendingCommand', null); }
-      if (pending) { node('commandText').value = pending.text; check(false); }
+      if (pending) { playAnswer = window.replyAudio.attach; node('commandText').value = pending.text; check(false); }
     }
     controls();
   };
   window.clearCommands = () => {
+    window.replyAudio.clear();
     contextId = randomId(); save('adam.commandContext', contextId);
     generation++; clearTimeout(timer); pending = null; save('adam.pendingCommand', null);
     node('commandReplies').replaceChildren(); node('commandText').value = ''; node('commandRetry').hidden = true; status(''); controls();

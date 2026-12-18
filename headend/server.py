@@ -23,7 +23,7 @@ from .device import DeviceBridge, DeviceError
 from .session import Trigger, Utterance
 from .stt import FasterWhisperSTT
 from .state import State
-from .accounts import WALL_SESSION_SECONDS
+from .accounts import WALL_SESSION_SECONDS, PERSISTENT_COOKIE_SECONDS
 from .fleet import Fleet
 from .voices import VoiceService
 from .model_services import ModelServices, RoutedTranscriber, RoutedSpeech, add_model_routes
@@ -183,7 +183,7 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
     def voice_busy():
         return bool(jobs.active or fleet.active or any(
             (e.get('reply') or {}).get('status') == 'working' and time.time()-e.get('started', 0) < 120
-            for e in list(fleet.sessions.values()) + list(fleet.text_commands.entries.values())))
+            for e in list(fleet.sessions.values()) + list(fleet.text_commands.entries.values()) + list(fleet.kiosk.entries.values())))
     cameras = CameraService(state, fleet.home_assistant, voice_busy)
     monitor = SystemMonitor(state.directory)
 
@@ -200,6 +200,7 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
         yield
         fleet.intercom.close()
         await asyncio.to_thread(jobs.pool.shutdown,wait=True,cancel_futures=False)
+        await asyncio.to_thread(fleet.kiosk.close)
         await asyncio.to_thread(fleet.recordings.close)
         await asyncio.to_thread(fleet.status_queries.close)
         fleet.home_assistant.close(); fleet.timers.close()
@@ -250,7 +251,7 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
                     return JSONResponse({'detail': 'This wall display can only access the map.'}, status_code=403)
             if user['role'] != 'admin' and not own_account and not family_read and not (user['role'] == 'controller' and family_control):
                 return JSONResponse({'detail': 'Your account does not have permission for this action.'}, status_code=403)
-        pages = ('/', '/map', '/devices', '/account', '/users', '/bench', '/voices', '/queries', '/home-assistant', '/training', '/models', '/cameras')
+        pages = ('/', '/map', '/kiosk', '/devices', '/account', '/users', '/bench', '/voices', '/queries', '/home-assistant', '/training', '/models', '/cameras')
         if user and path in pages:
             if user.get('wall_display') and path != '/map':
                 return RedirectResponse('/map?wall=1', status_code=303)
@@ -261,6 +262,9 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
         response = await call_next(request)
         if user and user.get('wall_display') and path == '/api/auth/status' and request.method == 'GET':
             response.set_cookie('voice_session', request.cookies['voice_session'], max_age=WALL_SESSION_SECONDS,
+                                httponly=True, samesite='strict', secure=request.url.scheme=='https')
+        elif user and user.get('persistent_session') and path == '/api/auth/status' and request.method == 'GET':
+            response.set_cookie('voice_session', request.cookies['voice_session'], max_age=PERSISTENT_COOKIE_SECONDS,
                                 httponly=True, samesite='strict', secure=request.url.scheme=='https')
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Cache-Control'] = 'no-store'
@@ -392,6 +396,10 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
     @app.get('/map')
     def floor_plan():
         return FileResponse(ROOT/'web'/'dist'/'map.html')
+
+    @app.get('/kiosk')
+    def kiosk_page():
+        return FileResponse(ROOT/'web'/'dist'/'kiosk.html')
 
     @app.get('/voices')
     def voice_library():

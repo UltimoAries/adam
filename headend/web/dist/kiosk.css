@@ -1,0 +1,22 @@
+main{max-width:none;height:100vh;height:100dvh;padding:12px max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:10px}
+header{margin:0;min-height:44px;flex-shrink:0}.brand{font-size:21px;letter-spacing:2px;font-weight:700}.brand span{font-size:13px;letter-spacing:0;color:var(--muted)}header>div{display:flex;align-items:center;gap:16px}
+#station{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
+.voice-panel{padding:10px 14px;position:relative;z-index:2;flex-shrink:0;min-width:0}
+.voice-toolbar{display:flex;align-items:center;gap:16px}.talk-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0}
+button{min-height:44px;font-size:14px}.talk-controls .primary{min-height:44px;padding:10px 18px;font-size:15px;white-space:nowrap}
+#talk[data-recording=true]{background:#f3c58c;color:#17232a}
+.voice-status{flex:1;min-width:0}.voice-status p{font-size:13px;overflow-wrap:anywhere}#connection{font-size:11px;color:var(--muted)}
+#level{display:block;width:100%;height:3px;margin-top:7px;accent-color:var(--mint)}
+.voice-menus{display:flex;gap:8px;flex-shrink:0}.voice-menu{margin:0;padding:0;border:0}.voice-menu summary{min-height:44px;display:flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;list-style:none;font-size:13px;white-space:nowrap}.voice-menu summary::-webkit-details-marker{display:none}.voice-menu[open] summary{border-color:var(--mint)}
+.menu-content{position:absolute;top:calc(100% + 8px);right:0;width:min(420px,calc(100vw - 32px));max-height:65vh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 12px 36px #0008;z-index:3}.menu-content .help{margin:12px 0}.menu-content label{display:block}.menu-content select{font-size:16px}
+.conversation{display:grid;gap:10px}.conversation p{overflow-wrap:anywhere;white-space:pre-wrap}#answer{font-size:18px;color:var(--text)}
+#requirements{color:var(--gold);margin:8px 0 0}#httpsSetup{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.map-panel{flex:1;min-width:0;min-height:260px;position:relative}iframe{display:block;width:100%;height:100%;border:0;border-radius:12px}
+#access{max-width:600px;margin:60px auto}#access h1{font-size:32px;letter-spacing:-1px}#access p{margin:20px 0}
+.kiosk-tabs{display:flex;align-items:center;gap:8px;flex-shrink:0}.kiosk-tabs [aria-selected=true]{border-color:var(--mint);color:var(--mint)}.kiosk-tabs span{margin-left:auto;font-size:12px;color:var(--muted)}
+.kiosk-page[hidden],.camera-card[hidden]{display:none}.camera-page{flex:1;min-height:0;overflow:auto;touch-action:pan-y pinch-zoom}.camera-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;height:100%;min-height:0}.camera-grid.expanded,.camera-grid:has(>.camera-card:only-child){grid-template-columns:minmax(0,1fr)}
+.camera-card{display:flex;flex-direction:column;min-width:0;min-height:240px;overflow:hidden;background:#071017;border:1px solid var(--line);border-radius:12px}.camera-heading,.camera-footer{display:flex;align-items:center;gap:10px;padding:8px 12px;flex-shrink:0}.camera-heading h2{font-size:16px;flex:1;margin:0}.camera-card video{display:block;width:100%;flex:1;min-height:0;object-fit:contain;background:#000}.camera-status{flex:1;color:var(--muted);font-size:12px;margin:0}.camera-footer button{font-size:12px}
+@media(max-width:600px){.camera-grid{grid-template-columns:minmax(0,1fr)}.kiosk-tabs span{font-size:10px;max-width:120px;text-align:right}.camera-heading h2{font-size:14px}}
+#kioskSleep{position:fixed;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:0;background:#000;z-index:10000;opacity:0;transition:opacity 1s ease;touch-action:none;cursor:default;outline:none}#kioskSleep.dark{opacity:1}#kioskSleep[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){#kioskSleep{transition:none}}
+@media(max-width:760px){main{padding:10px;gap:8px}.brand span{display:none}header>div{gap:10px}.voice-panel{padding:8px 10px}.voice-toolbar{flex-wrap:wrap;gap:8px 12px}.voice-status{flex-basis:calc(100% - 170px)}.voice-menus{margin-left:auto}.menu-content{width:min(420px,calc(100vw - 20px))}#station{gap:8px}}

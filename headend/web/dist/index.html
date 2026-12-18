@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/assets/system-monitor.css">
 <script src="/assets/system-monitor.js" defer></script>
 <script src="/assets/intercom.js" defer></script>
+<script src="/assets/reply-audio.js" defer></script>
 <script src="/assets/commands.js" defer></script>
 <link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
 </head><body><main>
@@ -31,7 +32,7 @@
   <form id="commandForm">
     <label for="commandText">What would you like to do?</label>
     <textarea id="commandText" rows="2" maxlength="500" required placeholder="Turn on the kitchen lights, or set the heat to 65 degrees"></textarea>
-    <div class="command-options"><label>Speaker context<select id="commandUnit"><option value="">No speaker — reply here</option></select></label><label class="command-speak"><input id="commandSpeak" type="checkbox"> Also speak the reply</label><button id="commandSend" class="primary" type="submit">Send command</button></div>
+    <div class="command-options"><label>Speaker context<select id="commandUnit"><option value="">No speaker — reply here</option></select></label><label class="command-speak"><input id="browserSpeak" type="checkbox"> Speak in this browser</label><label class="command-speak"><input id="commandSpeak" type="checkbox"> Speak on selected speaker</label><button id="commandSend" class="primary" type="submit">Send command</button></div>
   </form>
   <p class="help">No “Hey Adam” needed. Replies appear here. Choose a speaker for timers, local time/weather, or calls. Calls connect speakers; they do not use your phone’s microphone.</p>
   <p class="help">Ask “Which lights are on right now?” then follow up with “Which one is unavailable?” or “Is it back online?”</p>

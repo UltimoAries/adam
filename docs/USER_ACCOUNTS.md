@@ -50,7 +50,13 @@ sessions and require a new password at the next sign-in.
 
 Users change their own password at `/account` with their current password.
 Changing a password signs out every session, including the current browser.
-Regular sessions expire after 12 hours. Optional [wall-display sessions](WALL_DISPLAY.md)
+Regular sessions expire after 12 hours by default. Administrators can select
+**Users & access → Manage → Stay signed in** to remove that limit for an account's
+active and future regular sessions. Sessions using a temporary password still
+expire after 12 hours. The kiosk's status checks renew the browser cookie for
+one year. Clearing cookies requires signing in again. Turning this setting off
+restores a 12-hour limit for active regular sessions. Expired and revoked
+sessions stay signed out. Optional [wall-display sessions](WALL_DISPLAY.md)
 are limited to the map and expire after 30 days without activity. Session lists identify browser/platform and last
 activity without exposing session cookies or token hashes. The current
 administrator cannot delete/disable/demote themselves, and at least one enabled

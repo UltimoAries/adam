@@ -7,3 +7,7 @@
 .query-reply{border-left:2px solid var(--mint);padding-left:12px;margin-top:12px}
 .command-panel{margin-bottom:24px}.command-panel form{gap:8px}.command-panel textarea{margin-top:0;min-height:88px}.command-options{display:flex;gap:16px;align-items:end;flex-wrap:wrap}.command-options>label:first-child{flex:1;min-width:180px}.command-speak{display:flex;gap:8px;align-items:center;min-height:44px}.command-panel button{min-height:44px}.command-panel select{font-size:16px;min-height:44px}.command-panel #commandStatus{margin-top:10px;overflow-wrap:anywhere}@media(max-width:600px){.command-options{align-items:stretch}.command-options>label:first-child{flex-basis:100%}.command-options button{flex:1}.command-panel .history-heading{flex-wrap:wrap}}
 .adam-subbrand{font-size:12px;margin-bottom:20px;color:var(--muted)}.adam-subbrand a{font-weight:700;letter-spacing:1px}
+.reply-audio{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+.reply-audio button{min-height:44px;color:var(--mint)}
+.reply-audio .help:empty{display:none}
+.command-speak input[type=checkbox]{margin:0}

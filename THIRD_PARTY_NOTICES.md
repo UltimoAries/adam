@@ -12,6 +12,8 @@ retains the notices and terms supplied with that material.
 | micro_wake_word embedded runner | [GPL-3.0](vendor/wake/micro_wake_word/LICENSE.md) |
 | optional-bare (`esphome/core/optional.h`) | MIT (Copyright 2017 Martin Moene; header in [source](vendor/wake/micro_wake_word/include/esphome/core/optional.h)) |
 | micro_speech_features (TensorFlow Micro frontend) | [Apache-2.0](vendor/wake/micro_speech_features/LICENSE) (Copyright TensorFlow Authors, individual headers retained) |
+| Browser wake frontend (`uww.js` 0.2.1, pymicro-features 2.0.2 WASM) | MIT wrapper; Apache-2.0 TensorFlow frontend and BSD-3-Clause KissFFT; [included licenses](headend/web/dist/wake/LICENSES.txt), [build source and pinned dependencies](tools/wake-browser/) |
+| Browser TensorFlow.js/TFLite runtime | Apache-2.0; copyright Google LLC / TensorFlow Authors; [included licenses](headend/web/dist/wake/LICENSES.txt), version and integrity pins in `tools/wake-browser/package-lock.json` |
 | KissFFT (`vendor/wake/micro_speech_features/src/kiss_fft*`) | BSD-3-Clause (Copyright 2003–2010 Mark Borgerding; header in [kiss_fft.c](vendor/wake/micro_speech_features/src/kiss_fft.c)) |
 | Hey Jarvis reference wake model | [Apache-2.0](vendor/wake/micro_wake_models/LICENSE); [pinned wake sources](vendor/wake/sources.json) |
 | Embedded **Hey Adam** pilot wake model (`hey_adam-20261030-c60f0456`) | **Noncommercial personal/research use only** — trained with `microWakeWord` / `piper-sample-generator` using datasets that include noncommercial terms (`mchl914/fma_xsmall`, `agkphysics/AudioSet`, `MIT_environmental_impulse_responses`, `LibriTTS-R`); see [pilot notes](docs/HEY_ADAM_PILOT.md) and [manifest](firmware/main/wake_model.json) |

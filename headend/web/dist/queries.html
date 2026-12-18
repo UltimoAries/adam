@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Information & sources · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/queries.css"><script src="/assets/queries.js" defer></script><link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
+<title>Information & sources · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/queries.css"><script src="/assets/reply-audio.js" defer></script>
+<script src="/assets/queries.js" defer></script><link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
 </head>
 <body><main>
 <nav class="adam-navigation" data-adam-navigation aria-label="Main navigation"></nav>
@@ -18,7 +19,8 @@
 <div id="deviceLocations"></div>
 <label>Reply voice<select id="replyVoice"><option value="">Follow voice-library default</option></select></label><p class="help">Use your default voice everywhere, or choose a separate voice for information replies.</p>
 <button class="primary" type="submit" id="saveSettings">Save settings</button><p id="savedStatus" class="help" role="status">Changes take effect after saving.</p></form></section>
-<section class="panel"><h2>Try a question</h2><p class="help">Test the saved settings without speaking. Preview shows the answer here; sending plays it on one unit.</p>
+<section class="panel"><h2>Try a question</h2><p class="help">Try the saved settings here. Choose a speaker only if you also want it to play there.</p>
+<label class="command-speak"><input id="browserSpeak" type="checkbox"> Speak in this browser</label>
 <form id="testForm"><label>Question<input id="question" maxlength="300" required value="What's the weather in Seattle, WA?"></label><label>Play answer on<select id="testUnit"><option value="">Preview only</option></select></label><button id="testQuery" class="secondary">Try question</button></form><div id="answer" class="answer" role="status" aria-live="polite" hidden></div></section></div>
 <aside class="content"><section class="panel"><h2>Saved locations</h2><p class="help">Use names such as “home” or “the cabin.” A question without a place uses that device's location, or Home.</p><div id="locations"></div>
 <form id="searchForm"><label>Find a city or town<input id="searchName" autocomplete="off" aria-autocomplete="list" aria-controls="searchResults" placeholder="Portland, Oregon" minlength="2" maxlength="80" required></label><button id="searchLocations" class="secondary">Search locations</button></form><div id="searchResults" role="status"></div><p class="help">Start typing a town, city, state, or country. Choose a suggestion, select it as Home or for a device, then save settings. The location also sets the local time zone. Up to 16 locations.</p></section>

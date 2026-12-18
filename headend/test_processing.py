@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import httpx
 from fastapi.testclient import TestClient
 
-from .conversation import ConversationService, ConversationSettings
+from .conversation import ConversationService, ConversationSettings, PersonalitySettings
 from .model_services import ModelServices
 from .processing import HostProbe, ProcessingService, ProcessingSettings
 from .server import create_app
@@ -64,6 +64,13 @@ class ProcessingTests(unittest.TestCase):
         self.assertNotIn('test-secret', json.dumps(self.service.public()))
         self.service.save(self.options.model_copy(update={'gpu_url':'http://other.test'}))
         self.assertEqual(self.speech.settings.stt.api_key, '')
+
+    def test_processing_save_preserves_custom_personality(self):
+        self.chat.save_personality(PersonalitySettings(personality='Be calm and quietly witty.'))
+        self.service.save(self.options.model_copy(update={'conversation_model': 'another-model'}))
+        restored = ConversationService(self.state, Mock())
+        self.addCleanup(restored.close)
+        self.assertEqual(restored.options.personality, 'Be calm and quietly witty.')
 
     def test_invalid_settings_and_failed_transaction_leave_both_unchanged(self):
         before = self.service.public()

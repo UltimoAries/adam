@@ -3,7 +3,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ADAM"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="theme-color" content="#000000">
 <title>Map · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/floor-plan.css">
 <link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
-<script src="/assets/map-artwork.js" defer></script><script src="/assets/map-maker.js" defer></script><script src="/assets/floor-plan.js" defer></script></head><body><main>
+<script src="/assets/map-artwork.js" defer></script><script src="/assets/map-maker.js" defer></script><script src="/assets/reply-audio.js" defer></script>
+<script src="/assets/floor-plan.js" defer></script></head><body><main>
 <nav class="adam-navigation" data-adam-navigation aria-label="Main navigation"></nav>
 <header><div><span class="eyebrow">YOUR HOME, AT A GLANCE</span><h1>Floor plan<span>.</span></h1><p>Select a light. Make yourself at home.</p></div><span id="layoutName" class="badge">Floor plan</span></header>
 <section id="signIn" class="panel auth" hidden><h2>Sign in to view your map</h2><p><a href="/?next=%2Fmap">Sign in to ADAM</a> to place and control lights.</p></section>
@@ -11,6 +12,7 @@
 <div id="wallControls" hidden><strong>ADAM</strong><span id="wallStatus" role="status">Loading map…</span><button id="darkenWall">Darken screen</button><button id="leaveWall">Sign out</button></div>
 <p id="mapNotice" role="status" aria-live="polite"></p>
 <div id="mapDashboard" hidden>
+<div id="mapAudio" hidden><label class="command-speak"><input id="browserSpeak" type="checkbox"> Speak in this browser</label><div id="mapPlayback"></div></div>
 <div id="floorWorkspace" class="floor-workspace viewing">
 <section class="panel floor-panel" aria-label="Floor plan">
 <div class="floor-toolbar"><div><span id="layoutSummary" class="eyebrow">YOUR HOME · YOUR LIGHTS</span><p id="mapStatus" role="status">Loading light status…</p></div><div class="map-tools"><button id="openMapMaker" hidden>Map maker</button><button id="moveMode" aria-pressed="false">Edit mode: Off</button></div></div>

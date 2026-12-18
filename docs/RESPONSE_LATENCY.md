@@ -70,6 +70,37 @@ active Piper ONNX model** warm inside a dedicated worker subprocess:
   polling from **1.5 s** to **250 ms** for 30 seconds so synthesized replies play
   promptly without increasing idle LAN traffic.
 
+## Device planning correction (2026-12-12)
+
+A live Pi trace showed 1.9–2.5 seconds of local speech recognition, then
+4.8–5.2 seconds in Home Assistant command handling, followed by about 0.9 seconds
+to prepare the spoken reply. Even a rejected follow-up spent 4.8 seconds in the
+control path without sending an action. These intervals start after completed
+audio receipt; the capture duration and spoken playback are separate.
+
+Read-only profiling against 383 cached entities (60 enabled) found repeated
+device-name regex compilation and duplicated planning. The fix keeps a bounded
+4,096-pattern cache, skips non-power grammar for unmatched `turn`/`switch`
+clauses, uses one inventory snapshot per plan, and reuses resolved clauses.
+The queued worker receives that plan instead of parsing the same command again.
+Settings revisions, expiry, replay protection, live capabilities, state readback
+and the no-POST-retry rule still apply. No device states are cached by the pattern
+cache. Additional `ha_planned` and `ha_started` timing marks distinguish planning
+and queue delay from execution.
+
+In an isolated candidate process on the same Pi and inventory, unprofiled
+planning changed as follows (milliseconds; no physical actions were sent):
+
+| Request | Before | After |
+| --- | ---: | ---: |
+| Named light plus lamp-group sequence | 1,623 | 51 |
+| Unresolved “the light” follow-up sequence | 2,260 | 297 |
+| Lamp-group off | 656 | 15 |
+| Single named light on | 316 | 14 |
+
+These are planner measurements, not a new end-to-end voice latency guarantee.
+The unresolved room reference still requires separate context handling.
+
 ## Historical latency measurements
 
 These measurements describe the earlier silence-ended implementation and its

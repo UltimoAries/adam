@@ -11,6 +11,8 @@
     $('mapNotice').textContent = `Map saved. ${result.kept} markers kept, ${result.reassigned} reassigned, ${result.unplaced} now unplaced. Use Edit mode to place or drag lights.`;
   });
   const wallRequested = new URLSearchParams(location.search).get('wall') === '1';
+  const kioskEmbedded = new URLSearchParams(location.search).get('kiosk') === '1';
+  if (kioskEmbedded) document.body.classList.add('kiosk-map');
   const wallIdleMs = 150000;
   let wallEnabled = false, wallSleeping = false, wallTimer, wallHeartbeat, wallBlockUntil = 0;
   let wallLastActivity = Date.now();
@@ -96,9 +98,10 @@
     }
   }
   function fitWall() {
-    if (!wallEnabled || !data) return;
+    if ((!wallEnabled && !kioskEmbedded) || !data) return;
     const v = viewport(), ratio = (data.aspect_ratio || 10/7)*(v.width/1000)/(v.height/700);
-    $('floorWorkspace').style.setProperty('--wall-map-width', Math.max(100, Math.floor((innerHeight-130)*ratio))+'px');
+    const availableHeight = kioskEmbedded ? $('mapDashboard').clientHeight-4 : innerHeight-130;
+    $('floorWorkspace').style.setProperty('--wall-map-width', Math.max(100, Math.floor(availableHeight*ratio))+'px');
   }
   function armWall(reset = true) {
     clearTimeout(wallTimer);
@@ -428,12 +431,15 @@
   async function mutate(path, body, method, control = false) {
     if (busy || !data || !authenticated) return false;
     busy = true; cancelRead(); render();
+    const playAnswer = control && !$('mapAudio').hidden ? window.replyAudio.begin() : null;
+    $('mapPlayback').replaceChildren();
     const target = $('mapNotice'); target.textContent = control ? 'Sending…' : 'Saving marker…';
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 45000);
     try {
       const result = await api(path, {...json(method, {...body, version: data.version}), signal: controller.signal});
       if (!authenticated) return false;
       target.textContent = control ? result.text : 'Marker saved.';
+      playAnswer?.($('mapPlayback'), result);
       return true;
     } catch (error) {
       if (authenticated) target.textContent = error.name === 'AbortError' ? 'The request timed out. Check the current status before trying again; it may have reached the device.' : error.message;
@@ -480,7 +486,9 @@
   window.addEventListener('pageshow', () => { if (authenticated) refresh(); });
   api('/api/auth/status').then(auth => {
     if(auth.user?.must_change_password){location.replace('/account');return;}
-    canEdit=auth.user?.role==='admin'&&!auth.user?.wall_display;canControl=canEdit||auth.user?.role==='controller';
+    canEdit=auth.user?.role==='admin'&&!auth.user?.wall_display&&!kioskEmbedded;canControl=auth.user?.role==='admin'||auth.user?.role==='controller';
+    $('mapAudio').hidden = !canControl || wallRequested || auth.user?.wall_display || kioskEmbedded;
+    if (auth.user?.role === 'controller') window.replyAudio.useDeviceVoice();
     $('moveMode').hidden=!canEdit;
     $('openMapMaker').hidden=!canEdit;
     if(!canEdit)$('mapHelp').textContent=canControl?'Click a light marker to switch it on or off.':'View-only access. Light status updates automatically.';

@@ -1,5 +1,9 @@
 # Local voice and paging head-end
 
+The optional [iPad voice kiosk](KIOSK_VOICE.md) adds tap-to-talk on `/kiosk` and
+trusted HTTPS on port 8443 through `deploy/pi5/compose.kiosk.yaml`. Firmware
+continues using HTTP port 8765. Browser wake-word detection is a later stage.
+
 In a typical household deployment, the head-end runs on a headless Raspberry Pi
 at `http://<headend-ip>:8765` (for example `http://192.168.1.50:8765`), talking
 to Home Assistant at `http://homeassistant.local:8123` (or `<ha-ip>:8123`) and an
@@ -192,7 +196,8 @@ a brief post-playback cooldown to avoid self-triggering.
 ### Account, queue and storage
 
 Administrator passwords use salted `scrypt` hashes. Browser sessions use
-`HttpOnly`, `SameSite=Strict` cookies with a 12-hour lifetime and explicit logout.
+`HttpOnly`, `SameSite=Strict` cookies with a default 12-hour lifetime and explicit logout.
+See [user accounts](USER_ACCOUNTS.md) for the per-account **Stay signed in** setting.
 Only `localhost` may create the initial administrator account. Device keys are
 stored hashed on the head-end and provisioned to the ESP32 over USB (`headend config`).
 

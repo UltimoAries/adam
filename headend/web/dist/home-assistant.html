@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Device inventory · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/queries.css"><link rel="stylesheet" href="/assets/home-assistant.css"><script src="/assets/home-assistant.js" defer></script><link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
+<title>Device inventory · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/queries.css"><link rel="stylesheet" href="/assets/home-assistant.css"><script src="/assets/reply-audio.js" defer></script>
+<script src="/assets/home-assistant.js" defer></script><link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
 </head>
 <body><main>
 <nav class="adam-navigation" data-adam-navigation aria-label="Main navigation"></nav>
@@ -27,6 +28,7 @@
 <button id="saveSettings" class="primary" type="submit">Save connection</button><p id="savedStatus" class="help" role="status"></p></form>
 <button id="checkConnection" class="secondary" type="button">Check connection</button><p id="connectionStatus" class="help" role="status">Refreshing only reads your devices.</p><button id="forgetToken" class="quiet" type="button">Remove token &amp; disable control</button></section>
 <section class="panel"><h2>Try a voice command</h2><p class="help">Commands here use the same names and actions as spoken commands. They control real devices.</p>
+<label class="command-speak"><input id="browserSpeak" type="checkbox"> Speak in this browser</label>
 <form id="commandForm"><label>Command<input id="command" maxlength="300" required placeholder="Set Bedroom Light to 40 percent"></label><label>Play answer on<select id="replyUnit"><option value="">Show answer here</option></select></label><button id="sendCommand" class="secondary" type="submit">Send command</button></form><div id="answer" class="answer" role="status" aria-live="polite" hidden></div></section>
 </aside></div>
 <footer><span>Local names · Home Assistant entity mapping</span><span>Inventory refreshes every minute while control is enabled</span></footer>

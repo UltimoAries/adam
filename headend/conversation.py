@@ -16,12 +16,36 @@ from .model_catalog import bounded_body, catalog_json, catalog_models
 from .ha_devices import strip_wake_and_polite
 
 
-SYSTEM = ('You are ADAM, a home voice assistant. Answer in one short sentence, '
+SYSTEM = ('You are ADAM, a home voice assistant. Answer in one or two short sentences, '
           'at most 30 words and 180 characters. Use plain speech without markup. '
           'You cannot control devices or access live weather, news or personal data. '
           'Never claim to have performed an action. Admit uncertainty. '
           'Use recent exchanges to resolve follow-up questions. Avoid repeating the question or '
           'adding offers such as anything else I can help with. Ask only necessary clarification questions.')
+
+DEFAULT_PERSONALITY = (
+    'Be a composed, personable butler: calm, assured, and quietly perceptive. '
+    'Use natural contractions, precise language, and an unhurried conversational tone. '
+    'Answer directly, then add an occasional dry, wry observation when it suits the moment. '
+    'Keep simple answers simple; warmth and wit should be subtle, never forced. '
+    'Follow the thread and ask a thoughtful question only when it helps. '
+    'When someone is frustrated, be considerate and practical. Own mistakes plainly. '
+    'Avoid canned enthusiasm, flattery, repeated catchphrases, frequent sir or madam, '
+    'long anecdotes, theatrical menace, and condescension. Never invent personal experiences.')
+
+
+class PersonalitySettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    personality: str = Field(default=DEFAULT_PERSONALITY, min_length=1, max_length=1200)
+
+    @field_validator('personality', mode='before')
+    @classmethod
+    def clean_personality(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if any(ord(c) < 32 and c not in '\n\r\t' for c in value):
+                raise ValueError('Use plain text for the conversation personality')
+        return value
 
 
 def question(text):
@@ -33,7 +57,7 @@ def control_request(text):
     return bool(re.match(r'^(?:turn|switch|toggle|dim|brighten|set|lock|unlock|open|close|shut|start|stop|pause|resume|mute|unmute|arm|disarm|activate|deactivate)\b', text, re.I))
 
 
-class ConversationSettings(BaseModel):
+class ConversationSettings(PersonalitySettings):
     model_config = ConfigDict(extra='forbid')
     enabled: bool = False
     followup_listening: bool = True
@@ -110,6 +134,20 @@ class ConversationService:
             self.retry_at, self.last_provider, self.last_error = 0, None, None
             self.availability, self.checked_at, self.next_probe = {}, None, 0
             return self.public()
+
+    def personality(self):
+        with self.lock:
+            return dict(personality=self.options.personality, default_personality=DEFAULT_PERSONALITY)
+
+    def save_personality(self, options):
+        with self.lock:
+            # Change only the style; preserve routes, listening options and failure cooldowns.
+            updated = self.options.model_copy(update={'personality': options.personality})
+            with self.state.db() as db:
+                db.execute('INSERT OR REPLACE INTO conversation_settings VALUES(1,?)', (updated.model_dump_json(),))
+            self.options = updated
+            self.generation += 1
+            return self.personality()
 
     async def _model_loaded(self, options, provider):
         """Read loaded-model metadata only; never generate text or load a model."""
@@ -217,10 +255,13 @@ class ConversationService:
             return dict(status='unsupported', text='I could not match that device command. Check its Adam name and enabled controls in Home Assistant settings.')
         return self.generate(text, history)
 
-    def generate(self, text, history=(), *, response_model=None, system=SYSTEM, timeout_seconds=None):
+    def generate(self, text, history=(), *, response_model=None, system=None, timeout_seconds=None):
         """Bounded model transport; structured previews never dispatch or deliver."""
         with self.lock:
             options, generation = self.options.model_copy(), self.generation
+            if system is None:
+                system = (SYSTEM if response_model else SYSTEM+'\n\nConversational style (subject to the rules above):\n'
+                          +options.personality)
             if self.closed:
                 return dict(status='unavailable', text='ADAM is restarting. Please try again.')
             attempt_remote = (options.mode != 'local' and self.clock() >= self.retry_at and
@@ -314,6 +355,14 @@ class ConversationRequest(BaseModel):
 
 
 def add_conversation_routes(router, service):
+    @router.get('/api/conversation/personality')
+    def personality():
+        return service.personality()
+
+    @router.put('/api/conversation/personality')
+    def save_personality(options: PersonalitySettings):
+        return service.save_personality(options)
+
     @router.post('/api/conversation/models')
     async def models(request: Request):
         try:

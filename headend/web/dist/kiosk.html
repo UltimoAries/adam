@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="ADAM Voice"><meta name="theme-color" content="#0b1218">
+<title>Voice kiosk · ADAM</title><link rel="stylesheet" href="/assets/fleet.css"><link rel="stylesheet" href="/assets/kiosk.css"><script src="/assets/kiosk-wake.js" defer></script><script src="/assets/kiosk-screen.js" defer></script><script src="/assets/kiosk-cameras.js" defer></script><script src="/assets/kiosk.js" defer></script></head>
+<body><main>
+<header><a class="brand" href="/">ADAM<span> / Voice kiosk</span></a><div><a href="/map">Full map</a> <button id="signOut" hidden>Sign out</button></div></header>
+<section id="access" class="panel"><h1>Talk to ADAM</h1><p id="accessMessage" role="status">Connecting…</p><a href="/?next=%2Fkiosk">Sign in to ADAM</a></section>
+<div id="station" hidden>
+<section class="panel voice-panel" aria-label="Voice controls">
+<div class="voice-toolbar">
+<div class="talk-controls"><button id="talk" class="primary" disabled>Tap to speak</button><button id="wake" aria-pressed="false" disabled>Enable Hey Adam</button><button id="cancel" hidden>Cancel recording</button><button id="play" hidden>Play reply</button></div>
+<div class="voice-status"><p id="status" role="status" aria-live="polite">Tap to speak to ADAM.</p><span id="connection">Microphone off</span></div>
+<div class="voice-menus">
+<details class="voice-menu"><summary>Last reply</summary><div class="menu-content conversation"><p class="eyebrow">YOU</p><p id="transcript">—</p><p class="eyebrow">ADAM</p><p id="answer" aria-live="polite">—</p></div></details>
+<details class="voice-menu"><summary>Voice options</summary><div class="menu-content"><label for="speaker">Speaker for timers and room context</label><select id="speaker"><option value="">No speaker selected</option></select><p class="help">Replies play here. Timers ring on the selected ADAM speaker.</p><button id="keepAwake">Keep screen awake</button><p id="awakeStatus" class="help"></p>
+<div id="httpsSetup" hidden><a href="/api/kiosk/ADAM-Kiosk.mobileconfig">Install iPad certificate profile</a><p class="help">Open this page in Safari, tap the profile link, then Allow. In Settings → General → VPN &amp; Device Management, install “ADAM Kiosk Certificate”. Then enable Caddy Local Authority in General → About → Certificate Trust Settings. If Safari saves a file, open ADAM-Kiosk.mobileconfig from Downloads first.</p><a id="httpsLink">Open HTTPS kiosk</a></div>
+<button id="darkenScreen">Darken screen</button><p class="help">The screen fades to black after 2½ minutes without activity. Tap once to wake it, or say “Hey Adam” when wake listening is enabled. This does not lock the iPad or change its backlight brightness.</p>
+<p class="help">Enable Hey Adam once, then say “Hey Adam” followed by your command. Wake detection runs on this iPad; only a triggered command is sent to ADAM. Listening pauses during replies. Keep this page visible and the screen awake; enable it again after switching apps or locking the iPad.</p><a href="/assets/wake/LICENSES.txt">Wake model and runtime licenses</a></div></details>
+</div></div>
+<progress id="level" max="1" value="0" aria-label="Microphone level"></progress>
+<p id="requirements" class="help" hidden></p>
+</section>
+<div id="viewTabs" class="kiosk-tabs" role="tablist" aria-label="Kiosk views">
+<button id="mapTab" role="tab" aria-selected="true" aria-controls="mapPage">Map</button>
+<button id="cameraTab" role="tab" aria-selected="false" aria-controls="cameraPage" tabindex="-1">Cameras</button>
+<span>Swipe left or right to switch</span>
+</div>
+<section id="mapPage" class="map-panel kiosk-page" role="tabpanel" aria-labelledby="mapTab"><iframe id="map" title="ADAM saved map" hidden></iframe></section>
+<section id="cameraPage" class="kiosk-page camera-page" role="tabpanel" aria-labelledby="cameraTab" hidden>
+<p id="cameraEmpty" class="help">No kiosk cameras have been configured.</p>
+<div id="cameraList" class="camera-grid"></div>
+</section>
+</div></main><button id="kioskSleep" aria-label="Screen darkened. Tap to wake ADAM." hidden></button></body></html>

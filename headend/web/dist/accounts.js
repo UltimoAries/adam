@@ -19,6 +19,7 @@
       const agent=session.agent||'',browser=/Edg/.test(agent)?'Edge':/Firefox/.test(agent)?'Firefox':/Chrome|CriOS/.test(agent)?'Chrome':/Safari/.test(agent)?'Safari':'Browser';
       const platform=/Android/.test(agent)?'Android':/iPhone|iPad/.test(agent)?'iPhone / iPad':/Windows/.test(agent)?'Windows':/Macintosh/.test(agent)?'Mac':/Linux/.test(agent)?'Linux':'device';
       details.append(node('strong',session.current?'This device':browser+' on '+platform),node('p',session.wall_display?'Wall display (map only)':session.current?browser+' on '+platform:'Signed in to ADAM'),node('small','Last active: '+(session.last_seen?new Date(session.last_seen*1000).toLocaleString():'before this update')));
+      details.append(node('p',session.expires===0?'Stays signed in until signed out':`Expires: ${new Date(session.expires*1000).toLocaleString()}`));
       const button=node('button','Sign out');button.onclick=run(async()=>{await api(prefix+'/'+session.id,'DELETE');if(session.current){location.replace('/');return;}await load();if(selected)await selectUser(selected.id);notice('Session signed out.');});
       row.append(details,button);host.append(row);
     }
@@ -42,6 +43,7 @@
   async function selectUser(id){
     selected=users.find(u=>u.id===id);if(!selected){$('editPanel').hidden=true;return;}
     $('editPanel').hidden=false;$('editTitle').textContent='Manage '+selected.username;$('editUsername').value=selected.username;$('editRole').value=selected.role;$('editEnabled').checked=selected.enabled;
+    $('editStaySignedIn').checked=!!selected.stay_signed_in;
     const own=me.id===selected.id;$('editRole').disabled=own;$('editEnabled').disabled=own;$('resetForm').hidden=own;$('deleteUser').hidden=own;$('resetPassword').value='';
     sessionList($('memberSessions'),(await api('/api/users/'+id+'/sessions')).sessions,'/api/users/'+id+'/sessions');
   }
@@ -54,7 +56,7 @@
     $('createForm').reset();$('createPassword').type='password';await load();await selectUser(user.id);notice('Account created for '+user.username+'. Share their username, temporary password, and this ADAM address privately.');
   });
   $('showCreatePassword').onchange=()=>{$('createPassword').type=$('showCreatePassword').checked?'text':'password';};
-  $('editForm').onsubmit=run(async()=>{const id=selected.id;await api('/api/users/'+id,'PATCH',{username:$('editUsername').value,role:$('editRole').value,enabled:$('editEnabled').checked});await load();await selectUser(id);notice('Account saved.');});
+  $('editForm').onsubmit=run(async()=>{const id=selected.id;await api('/api/users/'+id,'PATCH',{username:$('editUsername').value,role:$('editRole').value,enabled:$('editEnabled').checked,stay_signed_in:$('editStaySignedIn').checked});await load();await selectUser(id);notice('Account saved.');});
   $('resetForm').onsubmit=run(async()=>{await api('/api/users/'+selected.id+'/password','POST',{password:$('resetPassword').value});$('resetForm').reset();await load();await selectUser(selected.id);notice('Temporary password saved. Existing sessions were signed out.');});
   $('deleteUser').onclick=run(async()=>{if(!confirm('Delete '+selected.username+' and sign out all their sessions?'))return;await api('/api/users/'+selected.id,'DELETE');selected=null;$('editPanel').hidden=true;await load();notice('Account deleted.');});
   $('revokeAll').onclick=run(async()=>{if(!confirm('Sign out all sessions for '+selected.username+'?'))return;await api('/api/users/'+selected.id+'/sessions','DELETE');await load();await selectUser(selected.id);notice('All sessions signed out.');});

@@ -79,10 +79,10 @@ class HomeAssistantInventory:
         if not count: raise ValueError('Refresh the inventory before editing this device.')
         return next(r for r in self.rows(settings) if r['entity_id'] == entity_id)
 
-    def matches(self, settings, text):
+    def matches(self, settings, text, *, rows=None):
         if len(text) > 300: return []
         result = []
-        for row in self.rows(settings):
+        for row in self.rows(settings) if rows is None else rows:
             if not row['imported'] or not row['enabled'] or not row['present']: continue
             for name in row['spoken_names']:
                 action = intent(text, name, row['entity_id'], row.get('attributes'))

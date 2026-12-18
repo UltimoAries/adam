@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import httpx
 
-from .conversation import (ConversationService, ConversationSettings, control_request,
+from .conversation import (DEFAULT_PERSONALITY, SYSTEM, PersonalitySettings, ConversationService, ConversationSettings, control_request,
                            question, spoken_text)
 from .state import State
 from . import test_fleet
@@ -58,6 +58,53 @@ class ConversationTests(unittest.TestCase):
         self.service._probe_models(self.options, self.service.generation)
         self.assertTrue(self.calls)
         self.assertTrue(all(r.url.host == '127.0.0.1' for r in self.calls))
+
+    def test_personality_reaches_both_routes_and_preserves_core_rules_and_history(self):
+        style = 'Be calm and conversational, with understated wit.'
+        self.service.save_personality(PersonalitySettings(personality=style))
+        self.remote_down = True
+        history = [{'role': 'user', 'content': 'I have a busy day.'},
+                   {'role': 'assistant', 'content': 'What needs your attention first?'}]
+        self.assertEqual(self.service.answer('The paperwork.', history)['provider'], 'local')
+        self.assertEqual(len(self.calls), 2)
+        prompts = [json.loads(r.content)['messages'] for r in self.calls]
+        self.assertEqual(prompts[0], prompts[1])
+        self.assertTrue(prompts[0][0]['content'].startswith(SYSTEM))
+        self.assertIn(style, prompts[0][0]['content'])
+        self.assertEqual(prompts[0][1:-1], history)
+
+    def test_style_save_preserves_routes_and_cooldown_and_survives_restart(self):
+        before = self.service.options.model_dump(exclude={'personality'})
+        self.service.retry_at = 130
+        result = self.service.save_personality(PersonalitySettings(personality='  Speak warmly.  '))
+        self.assertEqual(result['personality'], 'Speak warmly.')
+        self.assertEqual(result['default_personality'], DEFAULT_PERSONALITY)
+        self.assertEqual(self.service.options.model_dump(exclude={'personality'}), before)
+        self.assertEqual(self.service.retry_at, 130)
+        reopened = ConversationService(State(self.temp.name), self.deliver)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.options.personality, 'Speak warmly.')
+
+    def test_old_settings_adopt_default_and_invalid_personalities_are_rejected(self):
+        self.assertEqual(ConversationSettings.model_validate(
+            self.options.model_dump(exclude={'personality'})).personality, DEFAULT_PERSONALITY)
+        for value in ('', ' \n\t ', 'x'*1201, 'hello\x00world', None):
+            with self.subTest(value=repr(value)[:30]), self.assertRaises(ValueError):
+                PersonalitySettings(personality=value)
+
+    def test_structured_preview_keeps_its_own_system_prompt(self):
+        from .intent_preview import Proposal
+        self.service.save_personality(PersonalitySettings(personality='CUSTOM STYLE MARKER'))
+        self.service.transport = httpx.MockTransport(lambda request: (
+            self.calls.append(request) or response('{"kind":"conversation"}')))
+        result = self.service.generate('Evaluate this request.', response_model=Proposal, system='Structured task rules.')
+        self.assertEqual(result['proposal'], {'kind': 'conversation'})
+        self.assertTrue(self.calls)
+        for request in self.calls:
+            data = json.loads(request.content)
+            self.assertEqual(data['messages'][0]['content'], 'Structured task rules.')
+            self.assertIn('format', data)
+            self.assertEqual(data['options']['temperature'], 0)
 
     def test_outage_uses_local_skips_remote_during_cooldown_and_recovers(self):
         self.remote_down = True
@@ -249,6 +296,30 @@ class ConversationIntegrationTests(unittest.TestCase):
     headers = test_fleet.FleetTests.headers
     poll = test_fleet.FleetTests.poll
     stream = test_fleet.FleetTests.stream
+    def test_personality_api_persists_and_preview_is_text_only(self):
+        service = self.app.state.fleet.conversation
+        service.save(ConversationSettings(enabled=True, remote_url='http://model.test'))
+        calls = []
+        service.transport = httpx.MockTransport(lambda request: (
+            calls.append(request) or response('Of course. Let us start with the essentials.')))
+        service.deliver = Mock()
+        path = '/api/conversation/personality'
+        self.assertEqual(self.client.get(path).json()['personality'], DEFAULT_PERSONALITY)
+        changed = self.client.put(path, json={'personality': 'Be quietly witty.'})
+        self.assertEqual(changed.status_code, 200)
+        self.assertEqual(self.client.get(path).json()['personality'], 'Be quietly witty.')
+        for value in ('', '   ', 'x'*1201):
+            self.assertEqual(self.client.put(path, json={'personality': value}).status_code, 422)
+        self.assertEqual(self.client.get(path).json()['personality'], 'Be quietly witty.')
+        result = self.client.post('/api/conversation/test', json={'text': 'Good morning.'})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['provider'], 'remote')
+        self.assertIn('Be quietly witty.', json.loads(calls[0].content)['messages'][0]['content'])
+        self.assertLessEqual(len(result.json()['text']), 200)
+        service.deliver.assert_not_called()
+        self.assertEqual(self.client.put(path, json={'personality': DEFAULT_PERSONALITY}).status_code, 200)
+        self.assertEqual(self.client.get(path).json()['personality'], DEFAULT_PERSONALITY)
+
     def test_wake_question_generates_one_targeted_spoken_page(self):
         service = self.app.state.fleet.conversation
         service.transport = httpx.MockTransport(lambda request: response('Hello from the preferred model.'))
@@ -295,6 +366,8 @@ class ConversationIntegrationTests(unittest.TestCase):
         self.client.post('/api/auth/logout')
         self.assertEqual(self.client.get('/api/conversation/settings').status_code, 401)
         self.assertEqual(self.client.post('/api/conversation/test', json={'text': 'Hello'}).status_code, 401)
+        self.assertEqual(self.client.get('/api/conversation/personality').status_code, 401)
+        self.assertEqual(self.client.put('/api/conversation/personality', json={'personality': 'Test'}).status_code, 401)
 
 
 if __name__ == '__main__':

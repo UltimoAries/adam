@@ -5,6 +5,7 @@ is rebuilt from the entity's current attributes before a request is sent to HA.
 """
 import math
 import re
+from functools import lru_cache
 
 ENTITY_PATTERN = r'[a-z_]+\.[a-z0-9_]+'
 
@@ -329,19 +330,53 @@ def is_ha_control_clause(text: str) -> bool:
     )
 
 
-def split_explicit_clauses(text: str) -> list[str]:
-    """Split compound utterances at conjunctions followed by an explicit verb/query starter."""
+def split_explicit_steps(text: str) -> list[tuple[str, int]]:
+    """Retain explicit 'then' stage boundaries while splitting command clauses."""
     cleaned = strip_wake_and_polite(text)
     if not cleaned:
         return []
     parts = re.split(
-        r'(?:,\s*and\s+then\s+|,\s*then\s+|\s+and\s+then\s+|\s+then\s+|,\s*and\s+also\s+|\s+and\s+also\s+|,\s*also\s+|,\s*and\s+|\s+and\s+|,\s+)(?='
+        r'(,\s*and\s+then\s+|,\s*then\s+|\s+and\s+then\s+|\s+then\s+|,\s*and\s+also\s+|\s+and\s+also\s+|,\s*also\s+|,\s*and\s+|\s+and\s+|,\s+)(?='
         + _HA_CLAUSE_STARTER
         + r')',
         cleaned,
         flags=re.I,
     )
-    return [p.strip().rstrip('.!?,').strip() for p in parts if p and p.strip()]
+    stage, result = 0, []
+    for index, part in enumerate(parts):
+        if index % 2:
+            if re.search(r'\bthen\b', part, re.I):
+                stage += 1
+        elif part.strip():
+            result.append((part.strip().rstrip('.!?,').strip(), stage))
+    return result
+
+
+def split_explicit_clauses(text: str) -> list[str]:
+    return [clause for clause, _ in split_explicit_steps(text)]
+
+
+_LAMP_NUMBERS = dict(zip(('one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'), range(1, 11)))
+
+
+def lamp_number(text):
+    words = normalized(text)
+    return _LAMP_NUMBERS.get(words) or (int(words) if re.fullmatch(r'[1-9]\d?', words) else None)
+
+
+def lamp_target(text):
+    """Canonical lamp family/number, only for explicit lamp power commands."""
+    words = re.sub(r'^the ', '', normalized(text))
+    match = re.fullmatch(r'(.+?)\s*lamps?(?:\s*(?:number\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten))?', words)
+    if not match:
+        return None
+    room = match[1].strip()
+    if room in ('living', 'livingroom'):
+        room = 'living room'
+    number = lamp_number(match[2]) if match[2] else None
+    if not room or (match[2] and number is None):
+        return None
+    return room, number
 
 
 def _split_target_list(raw_targets: str) -> list[str]:
@@ -357,11 +392,19 @@ def expand_shared_verb_clause(clause: str) -> list[tuple[str, str | None]]:
     if not cleaned:
         return []
 
-    def _build(items: list[str], fmt) -> list[tuple[str, str | None]]:
+    def _build(items: list[str], fmt, numbered_lamps=False) -> list[tuple[str, str | None]]:
         last_words = normalized(items[-1]).split()
         shared_noun = last_words[-1] if last_words and last_words[-1] in _SHARED_NOUNS else None
         out = []
+        lamp_family = None
         for idx, item in enumerate(items):
+            if numbered_lamps:
+                named = lamp_target(item)
+                number = lamp_number(item)
+                if number and lamp_family:
+                    item = f'{lamp_family} lamp {number}'
+                else:
+                    lamp_family = named[0] if named and named[1] is not None else None
             primary = fmt(item)
             fallback = None
             if idx < len(items) - 1 and shared_noun:
@@ -375,13 +418,13 @@ def expand_shared_verb_clause(clause: str) -> list[tuple[str, str | None]]:
     if m:
         items = _split_target_list(m.group(3))
         if items:
-            return _build(items, lambda t: f'{m.group(1)} {m.group(2)} {t}')
+            return _build(items, lambda t: f'{m.group(1)} {m.group(2)} {t}', numbered_lamps=True)
 
     m = re.fullmatch(r'(turn|switch)\s+(.+?)\s+(on|off)', cleaned, flags=re.I)
     if m:
         items = _split_target_list(m.group(2))
         if items:
-            return _build(items, lambda t: f'{m.group(1)} {t} {m.group(3)}')
+            return _build(items, lambda t: f'{m.group(1)} {t} {m.group(3)}', numbered_lamps=True)
 
     m = re.fullmatch(r'(open|close|shut|stop|lock|unlock|play|pause|activate|run|press)\s+(.+)', cleaned, flags=re.I)
     if m:
@@ -416,6 +459,17 @@ def _target_pattern(raw: str, entity_id: str = '', numeric: bool = False) -> str
     return r'(?:the )?' + core + tail
 
 
+@lru_cache(maxsize=4096)
+def _intent_pattern(pattern):
+    # Device-specific patterns otherwise evict each other from re's small global
+    # cache on every inventory scan. Keep a separate bounded pattern cache.
+    return re.compile(pattern)
+
+
+def _intent_match(pattern, text):
+    return _intent_pattern(pattern).fullmatch(text)
+
+
 def intent(text, name, entity_id='', attrs=None):
     if has_negation(text):
         return None
@@ -432,20 +486,23 @@ def intent(text, name, entity_id='', attrs=None):
     if not target_raw: return None
     target = _target_pattern(target_raw, entity_id=entity_id, numeric=False)
     for pattern in (r'(?:turn|switch) (on|off) '+target, r'(?:turn|switch) '+target+r' (on|off)'):
-        match = re.fullmatch(pattern, text)
+        match = _intent_match(pattern, text)
         if match: return match[1], None
-    if re.fullmatch(
+    # Unmatched power commands cannot match status or parameterized actions.
+    if re.match(r'^(?:turn|switch)\b', text):
+        return None
+    if _intent_match(
         r'(?:is|are) '+target+r' (?:on|off|open|closed|shut|locked|unlocked|wet|dry|clear|occupied|detected|running|active)',
         text,
-    ) or re.fullmatch(
+    ) or _intent_match(
         r'(?:what is|what s|whats|check|read) (?:the )?(?:status|state|level|value|reading) (?:of|in|for|at) '+target,
         text,
-    ) or re.fullmatch(
+    ) or _intent_match(
         r'(?:what is|what s|whats) (?:the )?'+target,
         text,
     ):
         return 'status', None
-    metric_match = re.fullmatch(
+    metric_match = _intent_match(
         r'(?:what is|what s|whats|check|read) (?:the )?(temperature|humidity|air quality|co2|carbon dioxide|power|energy|battery) (?:of|in|for|at) '+target,
         text,
     )
@@ -463,15 +520,15 @@ def intent(text, name, entity_id='', attrs=None):
         suffix = ' ' + metric
         if target_raw.endswith(suffix) and len(target_raw) > len(suffix):
             room = re.escape(target_raw[:-len(suffix)].strip())
-            if re.fullmatch(
+            if _intent_match(
                 r'(?:what is|what s|whats|check) (?:the )?'+re.escape(metric)+r' (?:in|of|for|at) (?:the )?'+room,
                 text,
             ):
                 return 'status', None
-            if adj and re.fullmatch(r'how '+adj+r' is (?:it in )?(?:the )?'+room, text):
+            if adj and _intent_match(r'how '+adj+r' is (?:it in )?(?:the )?'+room, text):
                 return 'status', None
 
-    match = re.fullmatch(r'(open|close|shut|stop|lock|unlock|play|pause|activate|run|press) '+target, text)
+    match = _intent_match(r'(open|close|shut|stop|lock|unlock|play|pause|activate|run|press) '+target, text)
     if match: return {'run': 'activate', 'shut': 'close'}.get(match[1], match[1]), None
     clean = numeric_text
     numeric_raw = re.sub(r'[^\w.\-]+', ' ', name.casefold()).strip()
@@ -482,23 +539,23 @@ def intent(text, name, entity_id='', attrs=None):
         for pattern in (r'set '+numeric_target+r' '+side+r' to '+number+r'(?: degrees)?',
                         r'set (?:the )?'+side+r' (?:of|on|for) '+numeric_target+r' to '+number+r'(?: degrees)?',
                         r'set (?:the )?'+side+r' to '+number+r'(?: degrees)?'):
-            match = re.fullmatch(pattern, clean)
+            match = _intent_match(pattern, clean)
             if match:
                 return ('heating_temperature' if match[1].startswith('heat') else 'cooling_temperature'), float(match[2])
-    match = re.fullmatch(r'set '+numeric_target+r' to '+number+r' degrees', clean)
+    match = _intent_match(r'set '+numeric_target+r' to '+number+r' degrees', clean)
     if match: return 'temperature', float(match[1])
     for key, prefix in [('level', r'set '), ('brightness', r'dim '), ('brightness', r'set (?:the )?brightness of '), ('speed', r'set (?:the )?speed of '),
                         ('position', r'set (?:the )?position of '), ('volume', r'set (?:the )?volume of ')]:
-        match = re.fullmatch(prefix+numeric_target+r' to '+number+r'(?: percent)?', clean)
+        match = _intent_match(prefix+numeric_target+r' to '+number+r'(?: percent)?', clean)
         if match: return key, float(match[1])
     for key, prefix in [('temperature', 'temperature'), ('color_temperature', 'color temperature'), ('value', 'value')]:
-        match = re.fullmatch(r'set (?:the )?'+prefix+r' of '+numeric_target+r' to '+number+r'(?: degrees| kelvin)?', clean)
+        match = _intent_match(r'set (?:the )?'+prefix+r' of '+numeric_target+r' to '+number+r'(?: degrees| kelvin)?', clean)
         if match: return key, float(match[1])
-    match = re.fullmatch(r'set (?:the )?(mode|option) of '+target+r' to (.+)', text)
+    match = _intent_match(r'set (?:the )?(mode|option) of '+target+r' to (.+)', text)
     if match: return match[1], match[2]
-    match = re.fullmatch(r'set (?:the )?temperature range of '+numeric_target+r' to '+number+r' (?:to|and) '+number+r'(?: degrees)?', clean)
+    match = _intent_match(r'set (?:the )?temperature range of '+numeric_target+r' to '+number+r' (?:to|and) '+number+r'(?: degrees)?', clean)
     if match: return 'temperature_range', [float(match[1]), float(match[2])]
-    match = re.fullmatch(r'set (?:the )?color of '+target+r' to (red|green|blue|white|orange|yellow|purple)', text)
+    match = _intent_match(r'set (?:the )?color of '+target+r' to (red|green|blue|white|orange|yellow|purple)', text)
     if match: return 'color', dict(red='#ff0000', green='#00ff00', blue='#0000ff', white='#ffffff', orange='#ff8000', yellow='#ffff00', purple='#800080')[match[1]]
     return None
 

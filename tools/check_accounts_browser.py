@@ -160,6 +160,13 @@ async def check():
                     await submit('createForm')
                     await until("document.querySelector('#notice').textContent.includes('Account created for "+name+"') && !document.querySelector('#createForm button').disabled")
                 assert await js("document.querySelectorAll('.user-row').length") == 3
+                await js("document.querySelector('#editStaySignedIn').click()")
+                await submit('editForm')
+                await until("document.querySelector('#notice').textContent==='Account saved.' && !document.querySelector('#editForm button').disabled")
+                await navigate('/users')
+                await until("document.querySelectorAll('.user-row').length===3")
+                await js("document.querySelector('[data-user-id=\"3\"]').click()")
+                await until("document.querySelector('#editStaySignedIn').checked && !document.querySelector('#editForm button').disabled")
                 await screenshot('users-desktop.png')
                 await cdp('Emulation.setDeviceMetricsOverride', dict(width=390,height=844,deviceScaleFactor=1,mobile=True))
                 assert await js('document.documentElement.scrollWidth<=innerWidth')

@@ -1,0 +1,23 @@
+# Add alongside the existing Compose files. Firmware keeps using HTTP :8765.
+services:
+  kiosk-https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      ADAM_LAN_IP: "${ADAM_LAN_IP:?Set the Pi's reserved LAN IPv4 address in .env}"
+    volumes:
+      - ./Caddyfile.kiosk:/etc/caddy/Caddyfile:ro
+      - kiosk-tls:/data
+      - kiosk-config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+volumes:
+  kiosk-tls:
+  kiosk-config:

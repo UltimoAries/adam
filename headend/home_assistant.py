@@ -13,9 +13,10 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from .ha_devices import (ENTITY_PATTERN, MAX_COMPOUND_CLAUSES, attributes_for_inventory, controls,
                          capabilities, expand_shared_verb_clause, format_entity_state, has_negation,
-                         is_ha_control_clause, normalized, split_explicit_clauses,
+                         is_ha_control_clause, normalized, split_explicit_steps,
                          strip_wake_and_polite, summary_intent, action_payload, intent)
 from .ha_inventory import HomeAssistantInventory
+from .lamp_commands import resolve_lamp_power
 from .latency import mark
 
 
@@ -491,19 +492,41 @@ class HomeAssistantService:
             attrs.setdefault('_state', row['state'])
         action_payload(entity_id, attrs, resolved, value)
 
+    def _resolve_devices(self, text, settings, rows=None):
+        rows = self.inventory.rows(settings) if rows is None else rows
+        exact = self.inventory.matches(settings, text, rows=rows)
+        lamps = resolve_lamp_power(text, rows)
+        if lamps is not None:
+            if lamps['kind'] != 'devices':
+                return lamps
+            ids = {row['entity_id'] for row, _ in lamps['matches']}
+            if any(row['entity_id'] not in ids for row, _ in exact):
+                return dict(kind='ambiguous')
+            return lamps
+        return dict(kind='ambiguous') if len(exact) > 1 else dict(kind='devices', matches=exact)
+
     def _resolve_candidate_pairs(self, pairs: list[tuple[str, str | None]], settings: HomeAssistantSettings,
-                                 explicit_multi_verb: bool) -> dict:
-        if len(pairs) < 2:
+                                 explicit_multi_verb: bool, stages=None, resolver=None) -> dict:
+        if not pairs:
             return dict(kind='ignored')
         steps = []
+        step_stages = []
+        stages = stages or [0]*len(pairs)
         matched_count = 0
         unmatched_clauses = []
-        for primary, fallback in pairs:
+        resolve = resolver or (lambda text: self._resolve_devices(text, settings))
+        for (primary, fallback), stage in zip(pairs, stages):
             if has_negation(primary):
                 return dict(kind='ignored')
-            m = self.inventory.matches(settings, primary)
+            resolved = resolve(primary)
+            if resolved['kind'] != 'devices':
+                return resolved
+            m = resolved['matches']
             if not m and fallback:
-                m = self.inventory.matches(settings, fallback)
+                resolved = resolve(fallback)
+                if resolved['kind'] != 'devices':
+                    return resolved
+                m = resolved['matches']
             if not m:
                 # Resolve only explicit singular references within this request.
                 # Never borrow a target from a prior conversation or choose one
@@ -522,21 +545,22 @@ class HomeAssistantService:
                     action = intent(primary, pronoun, row['entity_id'], row.get('attributes'))
                     if action:
                         m = [(row, action)]
-            if len(m) > 1:
-                return dict(kind='ambiguous')
-            if len(m) == 1:
+            if m:
                 matched_count += 1
-                steps.append(('device', m[0][0], m[0][1]))
+                steps.extend(('device', row, action) for row, action in m)
+                step_stages.extend([stage]*len(m))
                 continue
             cat = summary_intent(primary)
             if cat:
                 matched_count += 1
                 steps.append(('summary', cat, None))
+                step_stages.append(stage)
                 continue
             unmatched_clauses.append(primary)
             steps.append(('unmatched', primary, None))
+            step_stages.append(stage)
 
-        if len(pairs) > MAX_COMPOUND_CLAUSES:
+        if len(steps) > MAX_COMPOUND_CLAUSES:
             if matched_count > 0:
                 return dict(
                     kind='unsupported',
@@ -546,8 +570,9 @@ class HomeAssistantService:
 
         if matched_count == len(pairs):
             deduped = []
+            deduped_stages = []
             seen_actions: dict[str, tuple] = {}
-            for kind, target, act in steps:
+            for (kind, target, act), stage in zip(steps, step_stages):
                 if kind == 'device':
                     eid = target['entity_id']
                     if eid.startswith('light.') and act[0] == 'level':
@@ -556,25 +581,30 @@ class HomeAssistantService:
                     if act[0] != 'status':
                         if eid in seen_actions:
                             previous_sig, previous_index = seen_actions[eid]
-                            if previous_sig == sig:
+                            sequential_power = (stage != deduped_stages[previous_index]
+                                                and eid.startswith('light.')
+                                                and {previous_sig[0], sig[0]} <= {'on', 'off'})
+                            if previous_sig == sig and not sequential_power:
                                 continue
                             # Adjacent on + brightness for one light is one
                             # turn_on(brightness_pct=...) call. Brightness zero
                             # conflicts with an explicit request to turn on.
-                            if (eid.startswith('light.') and previous_index == len(deduped)-1
+                            if (not sequential_power and eid.startswith('light.') and previous_index == len(deduped)-1
                                     and {previous_sig[0], sig[0]} == {'on', 'brightness'}):
                                 brightness = act if act[0] == 'brightness' else deduped[previous_index][2]
                                 if isinstance(brightness[1], (int, float)) and brightness[1] > 0:
                                     deduped[previous_index] = ('device', target, brightness)
                                     seen_actions[eid] = (brightness, previous_index)
                                     continue
-                            return dict(
-                                kind='unsupported',
-                                text='Those commands conflict on the same device. No commands were sent.',
-                            )
+                            if not sequential_power:
+                                return dict(
+                                    kind='unsupported',
+                                    text='Those commands conflict on the same device. No commands were sent.',
+                                )
                         seen_actions[eid] = (sig, len(deduped))
                 deduped.append((kind, target, act))
-            return dict(kind='compound', steps=deduped)
+                deduped_stages.append(stage)
+            return dict(kind='compound', steps=deduped, ordered=any(stages))
 
         if matched_count > 0 and explicit_multi_verb:
             bad_ctrl = next((c for c in unmatched_clauses if is_ha_control_clause(c)), None)
@@ -586,36 +616,53 @@ class HomeAssistantService:
     def resolve_plan(self, text: str, settings: HomeAssistantSettings) -> dict:
         if not isinstance(text, str) or len(text) > 300 or has_negation(text):
             return dict(kind='ignored')
-        matches = self.inventory.matches(settings, text)
+        rows, matched = self.inventory.rows(settings), {}
+
+        def resolve(clause):
+            if clause not in matched:
+                matched[clause] = self._resolve_devices(clause, settings, rows)
+            return matched[clause]
+
+        resolved = resolve(text)
+        if resolved['kind'] != 'devices':
+            return resolved
+        matches = resolved['matches']
         if len(matches) == 1:
             return dict(kind='single', step=('device', matches[0][0], matches[0][1]))
         if len(matches) > 1:
-            return dict(kind='ambiguous')
+            return self._resolve_candidate_pairs([(text, None)], settings, explicit_multi_verb=False, resolver=resolve)
         category = summary_intent(text)
         if category:
             return dict(kind='single', step=('summary', category, None))
 
-        explicit = split_explicit_clauses(text)
+        explicit = split_explicit_steps(text)
         if len(explicit) >= 2:
             expanded_pairs: list[tuple[str, str | None]] = []
-            for clause in explicit:
-                if self.inventory.matches(settings, clause) or summary_intent(clause):
+            stages = []
+            for clause, stage in explicit:
+                resolved = resolve(clause)
+                if resolved['kind'] != 'devices':
+                    return resolved
+                if resolved['matches'] or summary_intent(clause):
                     expanded_pairs.append((clause, None))
+                    stages.append(stage)
                 else:
-                    expanded_pairs.extend(expand_shared_verb_clause(clause))
-            plan = self._resolve_candidate_pairs(expanded_pairs, settings, explicit_multi_verb=True)
+                    expanded = expand_shared_verb_clause(clause)
+                    expanded_pairs.extend(expanded)
+                    stages.extend([stage]*len(expanded))
+            plan = self._resolve_candidate_pairs(expanded_pairs, settings, explicit_multi_verb=True, stages=stages, resolver=resolve)
             if plan['kind'] in ('compound', 'ambiguous', 'unsupported'):
                 return plan
             shared_fallback = expand_shared_verb_clause(strip_wake_and_polite(text))
             if len(shared_fallback) >= 2:
-                alt = self._resolve_candidate_pairs(shared_fallback, settings, explicit_multi_verb=False)
+                alt = self._resolve_candidate_pairs(shared_fallback, settings, explicit_multi_verb=False, resolver=resolve)
                 if alt['kind'] in ('compound', 'ambiguous', 'unsupported'):
                     return alt
             return plan
 
         shared = expand_shared_verb_clause(strip_wake_and_polite(text))
         if len(shared) >= 2:
-            return self._resolve_candidate_pairs(shared, settings, explicit_multi_verb=False)
+            return self._resolve_candidate_pairs(shared, settings, explicit_multi_verb=False, resolver=resolve)
         return dict(kind='ignored')
 
     @staticmethod
@@ -693,7 +740,9 @@ class HomeAssistantService:
         )
 
     def answer(self, text, settings, before_action=lambda: True):
-        plan = self.resolve_plan(text, settings)
+        return self._answer_plan(self.resolve_plan(text, settings), settings, before_action)
+
+    def _answer_plan(self, plan, settings, before_action):
         kind = plan['kind']
         if kind == 'ignored':
             return dict(status='ignored', text='')
@@ -717,9 +766,9 @@ class HomeAssistantService:
             except HomeAssistantUnavailable as exc:
                 return dict(status='unavailable', text=str(exc), source='Home Assistant', source_url=settings.url)
 
-        return self._answer_steps(plan['steps'], settings, before_action)
+        return self._answer_steps(plan['steps'], settings, before_action, ordered=plan.get('ordered', False))
 
-    def _answer_steps(self, steps, settings, before_action):
+    def _answer_steps(self, steps, settings, before_action, ordered=False):
         try:
             for step_kind, target, act in steps:
                 if step_kind == 'device':
@@ -735,11 +784,20 @@ class HomeAssistantService:
                 else:
                     res = self.client.control(settings, target, act[0], act[1], before_action)
                 if res.get('status') == 'ignored':
+                    if ordered and results:
+                        return dict(res, text='The sequence stopped because settings changed or the command expired. Earlier actions may have completed.', results=results)
                     return res
                 results.append(res)
+                if ordered and res.get('status') not in ('answered', 'sent'):
+                    return dict(res, text=res['text']+' Remaining commands were not sent.', results=results)
         except ValueError as exc:
+            if ordered:
+                return dict(status='unsupported', text=str(exc)+' The sequence stopped; earlier actions may have completed.', results=results)
             return dict(status='unsupported', text=str(exc))
         except HomeAssistantUnavailable as exc:
+            if ordered:
+                return dict(status='unavailable', text=str(exc)+' The sequence stopped; earlier actions may have completed.',
+                            source='Home Assistant', source_url=settings.url, results=results)
             return dict(status='unavailable', text=str(exc), source='Home Assistant', source_url=settings.url)
         return self._combine_results(results, settings.url)
 
@@ -783,6 +841,7 @@ class HomeAssistantService:
         with self.lock:
             settings = self.settings()
             plan = (dict(kind='context') if entry.get('context_action') else self.resolve_plan(job['text'], settings)) if settings.enabled else dict(kind='ignored')
+            mark(entry, 'ha_planned')
             # 'partial_unmatched' is claimed so the reply names the clause that failed to match.
             if not settings.enabled or plan['kind'] == 'ignored':
                 entry['reply'] = dict(status='ignored', text='')
@@ -795,13 +854,13 @@ class HomeAssistantService:
                 return True
             entry['reply'] = dict(status='working', text='')
             try:
-                self.pool.submit(self._run, entry, job['text'], self.revision)
+                self.pool.submit(self._run, entry, job['text'], self.revision, plan)
             except RuntimeError:
                 self.slots.release()
                 entry['reply'] = dict(status='error', text='', error='Head-end is stopping')
             return True
 
-    def _run(self, entry, text, revision):
+    def _run(self, entry, text, revision, plan=None):
         try:
             with self.lock:
                 settings = self.settings()
@@ -812,6 +871,7 @@ class HomeAssistantService:
                 if not self.claim_session(entry['unit_id'] or 'web', entry['id']):
                     entry['reply'] = dict(status='ignored', text='', error='This command session was already handled')
                     return
+            mark(entry, 'ha_started')
             context = entry.get('context_action')
             if context:
                 ids = context.get('entity_ids', [context.get('entity_id')])
@@ -835,7 +895,8 @@ class HomeAssistantService:
                 if entry.get('correction_from') and result.get('status') in ('answered', 'sent'):
                     result['text'] += ' The earlier '+entry['correction_from']+' command was not undone.'
             else:
-                result = self.answer(text, settings, lambda: self.valid(revision, entry))
+                result = self._answer_plan(plan if plan is not None else self.resolve_plan(text, settings),
+                                           settings, lambda: self.valid(revision, entry))
             mark(entry, 'ha_result')
             entry['reply'] = command_reply(entry, result, self.speak) if not self.closed else result
             mark(entry, 'reply_ready')

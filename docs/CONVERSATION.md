@@ -22,8 +22,9 @@ unavailable, or disconnected. See [screen behavior](SPACE_PANEL.md).
 Configure routing on the **Model services** page at `http://<headend-ip>:8765/models`
 (or `/models` on localhost). Settings persist in the head-end database and apply
 to new questions. The dashboard shows which provider answered and when it will
-retry the preferred model host. The text preview does not play audio or create a
-training archive recording.
+retry the preferred model host. Use **Speak in this browser** to hear new
+conversation answers or **Play reply** to hear one answer. Previews do not
+create training archive recordings.
 
 The Model services page lists installed host models in separate dropdowns for
 speech recognition (Speaches `/v1/models`) and conversation (Ollama `/api/tags`).
@@ -61,6 +62,36 @@ No incoming host registration endpoint or phone-side agent is required.
 See [phone hosting](../deploy/model-host/phone/README.md).
 
 ## Voice behavior
+
+### Personality and auditions
+
+On **Model services → Conversation personality**, edit ADAM's conversational
+style and select **Save personality**. The default is a composed, personable
+butler with natural phrasing and occasional dry wit. **Restore default** puts
+that style back in the editor; save it to apply. Existing settings without a
+personality adopt this default on upgrade.
+
+The style is saved in SQLite and applies to new conversational requests on both
+the preferred host and Pi fallback. Saving it preserves processing routes,
+listening options and failure cooldowns. Processing saves retain the personality.
+The authenticated `/api/conversation/personality` GET/PUT API reads or updates
+only this setting; GET also returns `default_personality`. Style text is limited
+to 1,200 characters and cannot be blank.
+
+Use the sample questions under **Try a conversation**, or enter your own, to
+audition the saved style. The result identifies which model/provider answered.
+Each preview starts fresh, uses typed input, and executes no home actions. Test
+follow-ups through normal conversation; previews do not share dialogue memory.
+To audition the fallback explicitly, save **Pi only** under Processing, then
+restore your normal processing choice afterward.
+
+The prompt allows one or two short sentences, targeting at most 30 words and
+180 characters; the existing 200-character output bound and 15-second audio cap
+remain. Core instructions about uncertainty and not claiming actions still
+apply. Structured home-request previews use their own prompt. Timer, weather,
+status and home-control replies keep their existing wording. Actual voice,
+accent and speaking pace are separate Piper choices under **Voices**; see
+[voice packages](VOICE_PACKAGES.md).
 
 - A new completed wake interaction or authorized follow-up can generate one
   short spoken answer. Signed-in text commands use the same handlers, with

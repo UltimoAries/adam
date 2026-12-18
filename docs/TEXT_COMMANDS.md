@@ -27,10 +27,20 @@ phone; an offline speaker cannot ring until connected. Calls connect the selecte
 speaker to the named destination and retain the intercom's permission and
 availability checks. They do not use the phone microphone.
 
-Enable **Also speak the reply** to play the answer on the selected online unit.
-The same answer remains visible on the page. A playback failure does not retry
-the underlying action. Speaker selection is remembered within the browser tab.
-The last ten replies are shown until reload or sign-out.
+Enable **Speak in this browser** to hear new answers on the computer, phone,
+or tablet. Leave **No speaker — reply here** selected for browser-only use.
+**Speak on selected speaker** independently sends the reply to an online unit.
+The last ten answers stay visible until reload or sign-out. **Play reply** and
+**Stop reply** work without resending a command. If your browser blocks sound,
+tap **Play reply**. Older transcript answers only play on request.
+
+The browser remembers the speech option in this tab across Home, Model services
+conversation tests, Information, Device inventory, Devices, and the regular map.
+It starts off and resets on Home sign-out. Admin pages use the existing local
+Piper preview service with the configured reply voice or default voice. Controller
+accounts on Devices and Map use an installed local English browser voice when
+available. The kiosk has its own playback controls. Automatic refreshes, map edits
+and model-assisted intent previews stay silent.
 
 ## Request handling
 

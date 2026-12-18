@@ -27,6 +27,7 @@ from .recording_work import RecordingWork
 from .latency import mark
 from .intercom import Intercom, add_intercom_routes
 from .text_commands import TextCommands
+from .kiosk import KioskCommands
 from .status_queries import StatusQueries
 from .dialogue import Dialogue
 from .command_reply import command_reply
@@ -35,6 +36,7 @@ from .intent_preview import add_intent_preview_routes
 from .map_lights import MapLights, add_map_light_routes
 from .pairing import add_pairing_routes
 from .account_api import add_account_routes, private_body
+from .accounts import PERSISTENT_COOKIE_SECONDS, REGULAR_SESSION_SECONDS
 
 
 class Credentials(BaseModel):
@@ -84,6 +86,7 @@ class Fleet:
         self.routes()
         self.pairing = add_pairing_routes(self.router, state, self.url)
         self.text_commands = TextCommands(self)
+        self.kiosk = KioskCommands(self)
         self.status_queries = StatusQueries(self)
         add_intercom_routes(self.router, self.intercom)
         add_voice_routes(self.router,self.voices)
@@ -219,7 +222,9 @@ class Fleet:
                 raise HTTPException(401,'Incorrect username or password')
             self.login_attempts.pop(ip,None)
             response = Response(content='{"authenticated":true}',media_type='application/json')
-            response.set_cookie('voice_session',token,max_age=43200,httponly=True,samesite='strict',secure=request.url.scheme=='https')
+            identity = await asyncio.to_thread(self.state.identity, token)
+            max_age = PERSISTENT_COOKIE_SECONDS if identity and identity['persistent_session'] else REGULAR_SESSION_SECONDS
+            response.set_cookie('voice_session',token,max_age=max_age,httponly=True,samesite='strict',secure=request.url.scheme=='https')
             return response
 
         @router.post('/api/auth/logout')
@@ -246,6 +251,7 @@ class Fleet:
             live_keys = {(r['unit_id'],r['id']) for r in sessions}
             saved = await asyncio.to_thread(self.archive.recent_sessions)
             sessions.extend(r for r in saved if (r['unit_id'],r['id']) not in live_keys)
+            sessions.extend(await asyncio.to_thread(self.kiosk.recent_sessions))
             sessions = sorted(sessions,key=lambda r:r['started'],reverse=True)[:100]
             archive_status = await asyncio.to_thread(self.archive.status)
             default_voice=await asyncio.to_thread(self.voices.registry.default)

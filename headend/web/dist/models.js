@@ -13,10 +13,31 @@ $('sttPicker').append(picker('stt_model','Speech recognition model'));
 $('chatPicker').append(picker('conversation_model','Conversation model'));
 async function request(path,body){
   const response=await fetch(path,body);
-  if(response.status===401){$('processingForm').hidden=true;$('signIn').hidden=false;$('api_key').value='';throw Error('Sign in to edit model services.');}
+  if(response.status===401){window.replyAudio.clear();$('processingForm').hidden=true;$('signIn').hidden=false;$('api_key').value='';throw Error('Sign in to edit model services.');}
   const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Unable to update model services.');return data;
 }
 const jsonBody=(data,method='POST')=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+let defaultPersonality='',savedPersonality='';
+function applyPersonality(data){
+  defaultPersonality=data.default_personality;savedPersonality=data.personality;
+  $('personality').value=savedPersonality;
+}
+$('personality').oninput=()=>{
+  $('personalityStatus').textContent=$('personality').value.trim()===savedPersonality?'':'Unsaved changes. Save the personality before trying a question.';
+};
+$('resetPersonality').onclick=()=>{
+  $('personality').value=defaultPersonality;
+  $('personalityStatus').textContent='Default restored in the editor. Save personality to apply it.';
+};
+$('savePersonality').onclick=async()=>{
+  const personality=$('personality').value.trim();
+  if(!personality){$('personalityStatus').textContent='Enter a personality or restore the default.';$('personality').focus();return;}
+  $('savePersonality').disabled=true;$('resetPersonality').disabled=true;$('personality').disabled=true;
+  try{applyPersonality(await request('/api/conversation/personality',jsonBody({personality},'PUT')));$('personalityStatus').textContent='Personality saved. New conversations and previews use this style.';}
+  catch(error){$('personalityStatus').textContent=error.message;}
+  finally{$('savePersonality').disabled=false;$('resetPersonality').disabled=false;$('personality').disabled=false;}
+};
+$('conversation-sample').onchange=()=>{if($('conversation-sample').value)$('conversation-question').value=$('conversation-sample').value;};
 const textKeys=['mode','host_url','stt_model','conversation_model'];
 const numberKeys=['speech_port','conversation_port','stt_timeout','conversation_timeout','cooldown_seconds'];
 function settings(){const data={};for(const k of textKeys)data[k]=$(k).value.trim();for(const k of numberKeys)data[k]=Number($(k).value);data.api_key=$('api_key').value;data.clear_key=$('clear_key').checked;data.conversation_enabled=$('conversation_enabled').checked;data.followup_listening=$('followup_listening').checked;data.interrupt_replies=$('interrupt_replies').checked;return data;}
@@ -76,8 +97,11 @@ $('useDetectedMode').onclick=()=>{if(detectedMode){$('mode').value=detectedMode;
 for(const id of ['host_url','speech_port','conversation_port','api_key','clear_key','stt_model','conversation_model','stt_model-manual','conversation_model-manual'])$(id).addEventListener('input',invalidateHost);
 $('processingForm').onsubmit=async event=>{event.preventDefault();$('saveProcessing').disabled=true;try{apply(await request('/api/processing/settings',jsonBody(settings(),'PUT')));notice('Saved. New requests use these settings.');}catch(error){notice(error.message);}finally{$('saveProcessing').disabled=false;}};
 $('testConversation').onclick=async()=>{
-  const text=$('conversation-question').value.trim();if(!text){$('conversation-question').focus();return;}$('testConversation').disabled=true;$('conversation-answer').textContent='Thinking…';
-  try{const result=await request('/api/conversation/test',jsonBody({text}));$('conversation-answer').textContent=result.text||'Enable and save conversation settings to try an answer.';status(await request('/api/processing/settings'));}catch(error){$('conversation-answer').textContent=error.message;}finally{$('testConversation').disabled=false;}
+  $('conversation-playback').replaceChildren();
+  if($('personality').value.trim()!==savedPersonality){$('conversation-answer').textContent='Save your personality changes before trying a question.';$('conversation-provider').textContent='';return;}
+  const text=$('conversation-question').value.trim();if(!text){$('conversation-question').focus();return;}const playAnswer=window.replyAudio.begin();$('testConversation').disabled=true;$('conversation-answer').textContent='Thinking…';
+  $('conversation-provider').textContent='';
+  try{const result=await request('/api/conversation/test',jsonBody({text}));$('conversation-answer').textContent=result.text||'Enable and save conversation settings to try an answer.';playAnswer($('conversation-playback'),result);$('conversation-provider').textContent=result.provider?`${result.provider==='remote'?'Model host':'Pi'} · ${result.model}`:'';status(await request('/api/processing/settings'));}catch(error){$('conversation-answer').textContent=error.message;}finally{$('testConversation').disabled=false;}
 };
 $('previewIntent').onclick=async()=>{
   const text=$('intent-question').value.trim();if(!text){$('intent-question').focus();return;}
@@ -89,5 +113,5 @@ $('previewIntent').onclick=async()=>{
     $('intent-provider').textContent=result.provider?`${result.provider==='remote'?'Model host':'Pi'} · ${result.model} · ${result.elapsed_ms} ms · Preview only`:'';
   }catch(error){$('intent-answer').textContent=error.message;}finally{$('previewIntent').disabled=false;}
 };
-request('/api/processing/settings').then(async data=>{apply(data);try{const inventory=await request('/api/home-assistant/inventory');for(const row of inventory.devices)if(row.imported&&row.enabled&&row.present)$('intent-context').add(new Option(row.name,row.entity_id));}catch(error){$('intent-answer').textContent='Previous devices could not be loaded: '+error.message;}}).catch(error=>notice(error.message));
+request('/api/processing/settings').then(async data=>{applyPersonality(await request('/api/conversation/personality'));apply(data);try{const inventory=await request('/api/home-assistant/inventory');for(const row of inventory.devices)if(row.imported&&row.enabled&&row.present)$('intent-context').add(new Option(row.name,row.entity_id));}catch(error){$('intent-answer').textContent='Previous devices could not be loaded: '+error.message;}}).catch(error=>notice(error.message));
 setInterval(()=>{if(!document.hidden&&!$('processingForm').hidden)request('/api/processing/settings').then(status).catch(error=>notice(error.message));},10000);

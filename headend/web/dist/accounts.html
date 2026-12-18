@@ -12,7 +12,7 @@
 <label>New password<input id="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
 <label>Confirm new password<input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
 <button class="primary">Change password and sign out</button></form></section>
-<section id="ownSessionPanel" class="panel"><h2>My signed-in sessions</h2><p class="help">Regular sessions expire after 12 hours. Wall displays stay signed in while in use. Sign out any device you no longer use.</p><div id="ownSessions" class="session-list"></div></section>
+<section id="ownSessionPanel" class="panel"><h2>My signed-in sessions</h2><p class="help">Regular sessions expire after 12 hours unless an administrator enables Stay signed in. Wall displays stay signed in while in use. Sign out any device you no longer use.</p><div id="ownSessions" class="session-list"></div></section>
 <section id="adminPanel" hidden><div class="panel"><h2>Family accounts</h2><p class="help">Administrators manage ADAM. Controllers can monitor and switch enabled devices on or off. Viewers can monitor only. All family accounts share the map and enabled device inventory; access is not restricted by room.</p>
 <div id="userList" class="user-list"></div></div>
 <div class="account-grid"><section class="panel"><h2>Add a family member</h2><form id="createForm">
@@ -24,7 +24,10 @@
 <section id="editPanel" class="panel" hidden><h2 id="editTitle">Edit account</h2><form id="editForm">
 <label>Username<input id="editUsername" pattern="[A-Za-z0-9_.\-]{3,40}" minlength="3" maxlength="40" required></label>
 <label>Role<select id="editRole"><option value="viewer">Viewer</option><option value="controller">Controller</option><option value="admin">Administrator</option></select></label>
-<label class="check"><input id="editEnabled" type="checkbox">Account enabled</label><p class="help">Changing a username or role, or disabling an account, signs out its sessions.</p><button>Save account</button></form>
+<label class="check"><input id="editEnabled" type="checkbox">Account enabled</label>
+<label class="check"><input id="editStaySignedIn" type="checkbox">Stay signed in</label>
+<p class="help">Stay signed in removes automatic expiry for this account's regular sessions, including kiosk voice and cameras. Sign-out, password changes, and session revocation still apply. Turning it off restores a 12-hour limit for active sessions.</p>
+<p class="help">Changing a username or role, or disabling an account, signs out its sessions.</p><button>Save account</button></form>
 <form id="resetForm"><h3>Reset password</h3><label>New temporary password<input id="resetPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><button>Reset password and sign out user</button><p class="help">The member must change this password at their next sign-in.</p></form>
 <div class="actions"><button id="revokeAll">Sign out all sessions</button><button id="deleteUser" class="danger">Delete account</button></div><div id="memberSessions" class="session-list"></div></section></div></section>
 </div></main></body></html>

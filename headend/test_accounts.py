@@ -61,6 +61,61 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(client.get('/api/account').status_code,401)
         return user,self.login(name,NEW_PASSWORD)
 
+    def test_stay_signed_in_survives_restart_and_renews_kiosk_cookie(self):
+        user, tablet = self.ready('admin', 'tablet')
+        state = self.app.state.auth
+        token = tablet.cookies.get('voice_session')
+        path = '/api/users/'+str(user['id'])
+        update = dict(username='tablet',role='admin',enabled=True)
+        self.assertFalse(user['stay_signed_in'])
+        self.assertTrue(self.client.patch(path,json=dict(update,stay_signed_in=True)).json()['stay_signed_in'])
+        self.assertTrue(self.client.patch(path,json=update).json()['stay_signed_in'])
+        status = tablet.get('/api/auth/status')
+        self.assertIn('Max-Age=31536000', status.headers['set-cookie'])
+        self.assertTrue(status.json()['user']['persistent_session'])
+        self.assertEqual(tablet.get('/api/account').json()['sessions'][0]['expires'], 0)
+        later = state.clock()+400*86400
+        restored = State(state.directory, clock=lambda:later)
+        self.assertTrue(restored.identity(token)['persistent_session'])
+        state.clock = lambda:later
+        self.assertEqual(self.client.get('/api/account').status_code,401)
+        self.assertEqual(tablet.get('/api/kiosk').status_code,200)
+        self.assertEqual(tablet.get('/api/kiosk/cameras').status_code,200)
+        second = TestClient(self.app,base_url='https://testserver')
+        login = second.post('/api/auth/login',json=dict(username='tablet',password=NEW_PASSWORD))
+        self.assertIn('Max-Age=31536000',login.headers['set-cookie'])
+        self.assertIn('Secure',login.headers['set-cookie'])
+        self.assertEqual(len(tablet.get('/api/account').json()['sessions']),2)
+        tablet.post('/api/auth/logout')
+        self.assertIsNone(restored.identity(token))
+        self.assertEqual(second.get('/api/account').status_code,200)
+        second.delete(path+'/sessions')
+        self.assertEqual(second.get('/api/account').status_code,401)
+
+    def test_opt_out_restores_expiry_without_reviving_old_or_changing_wall_sessions(self):
+        user, tablet = self.ready('admin', 'tablet')
+        state = self.app.state.auth
+        expired = self.login('tablet', NEW_PASSWORD)
+        wall = self.login('tablet', NEW_PASSWORD)
+        wall.post('/api/account/wall-display')
+        with state.db() as db:
+            db.execute('UPDATE logins SET expires=? WHERE token=?',
+                       (state.clock()-1,hashlib.sha256(expired.cookies.get('voice_session').encode()).hexdigest()))
+        path='/api/users/'+str(user['id'])
+        update=dict(username='tablet',role='admin',enabled=True)
+        self.client.patch(path,json=dict(update,stay_signed_in=True))
+        self.assertEqual(expired.get('/api/account').status_code,401)
+        status=wall.get('/api/auth/status')
+        self.assertTrue(status.json()['user']['wall_display'])
+        self.assertIn('Max-Age=2592000',status.headers['set-cookie'])
+        self.assertEqual(wall.get('/api/kiosk').status_code,403)
+        self.assertTrue(tablet.get('/api/auth/status').json()['user']['persistent_session'])
+        self.client.patch(path,json=dict(update,stay_signed_in=False))
+        now=state.clock()
+        state.clock=lambda:now+43201
+        self.assertEqual(tablet.get('/api/account').status_code,401)
+        self.assertTrue(wall.get('/api/auth/status').json()['authenticated'])
+
     def test_temporary_password_restricts_every_role_until_changed(self):
         for role in ('viewer','controller','admin'):
             with self.subTest(role=role):

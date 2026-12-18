@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ADAM · Model services</title><link rel="stylesheet" href="/assets/fleet.css"><script src="/assets/models.js" defer></script>
+<title>ADAM · Model services</title><link rel="stylesheet" href="/assets/fleet.css"><script src="/assets/reply-audio.js" defer></script>
+<script src="/assets/models.js" defer></script>
 <style>.model-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:24px}.model-grid>*{min-width:0}label{margin:14px 0}input,select{width:100%;min-width:0}.inline input{width:auto}details{margin:20px 0}#saveProcessing{margin-top:20px}.help{overflow-wrap:anywhere}</style>
 <link rel="stylesheet" href="/assets/navigation.css"><script src="/assets/navigation.js" defer></script>
 </head><body><main>
@@ -31,7 +32,16 @@
 <label class="inline"><input id="conversation_enabled" type="checkbox"> Answer general questions</label>
 </div></details><button id="saveProcessing" class="primary" type="submit">Save processing settings</button><p id="processingStatus" class="help" role="status"></p>
 </section><section class="panel"><h2>Always ready on the Pi</h2><p id="fallbackModels"></p><p>Your current <a href="/voices">Piper speaking voice</a> stays on the Pi for fast replies. Home Assistant control, timers and query handling stay on the Pi too.</p><p class="help">With conversation-only hosting, recognition always stays on the Pi. When both services use the model host, a service failure sends both to the Pi during the retry period. The first failed request may wait for its timeout. Local models can be slower or less accurate. Home Assistant and weather still need their usual network connections.</p></section>
-<section class="panel"><h2>Try a conversation</h2><p class="help">Uses saved settings. This preview does not play audio or control devices.</p><label>Question<input id="conversation-question" maxlength="500" placeholder="Why is the sky blue?"></label><button id="testConversation" type="button">Try question</button><p id="conversation-answer" role="status"></p></section>
+<section class="panel"><h2>Conversation personality</h2>
+<p class="help">Shape ADAM's wording and mannerisms on both the model host and Pi fallback. The default is a calm, personable butler with understated wit.</p>
+<label>Personality<textarea id="personality" rows="7" maxlength="1200" aria-describedby="personalityHelp" style="width:100%;box-sizing:border-box;resize:vertical"></textarea></label>
+<p id="personalityHelp" class="help">Up to 1,200 characters. Replies use one or two short sentences within the existing speech limits. Timer, weather and home-control wording is separate. Choose the audible voice in <a href="/voices">Voices</a>.</p>
+<button id="savePersonality" class="primary" type="button">Save personality</button> <button id="resetPersonality" type="button">Restore default</button>
+<p id="personalityStatus" class="help" role="status"></p></section>
+<section class="panel"><h2>Try a conversation</h2><p class="help">Uses the saved personality and processing settings. Each question starts a fresh preview without controlling devices.</p>
+<label class="command-speak"><input id="browserSpeak" type="checkbox"> Speak in this browser</label>
+<label>Sample question<select id="conversation-sample"><option value="">Choose a sample or write your own</option><option>Good morning, Adam.</option><option>I've got too much to do. Where should I start?</option><option>Why is the sky blue?</option><option>I'm thinking of leaving everything until the last minute. Is that wise?</option><option>You said Sydney was Australia's capital, but isn't it Canberra?</option><option>Thanks, Adam.</option></select></label>
+<label>Question<input id="conversation-question" maxlength="500" placeholder="Why is the sky blue?"></label><button id="testConversation" type="button">Try question</button><p id="conversation-answer" role="status"></p><div id="conversation-playback"></div><p id="conversation-provider" class="help"></p></section>
 <section class="panel"><h2>Preview home requests</h2><p class="help">Try how the model interprets a request using your enabled devices and saved model settings. This preview never controls devices, reads live states, or plays audio. Voice commands continue using the existing command rules.</p>
 <label>Request<input id="intent-question" maxlength="300" placeholder="Can we make the living room light fully bright?"></label>
 <label>Previous device (optional, for “it” or “that”)<select id="intent-context"><option value="">No previous device</option></select></label>

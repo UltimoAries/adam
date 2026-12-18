@@ -1,4 +1,4 @@
-"""Exercise model-host discovery and conversation-only saves against fake services."""
+"""Exercise model routing, personality editing and text auditions against fake services."""
 import asyncio
 import base64
 import json
@@ -33,6 +33,10 @@ def serve(port):
         if request.url.path=='/api/ps':return httpx.Response(200,json={'models':[{'name':'adam-phone:latest'}]})
         if request.url.path=='/v1/models' and request.url.host=='both.test':
             return httpx.Response(200,json={'data':[{'id':'whisper','task':'automatic-speech-recognition'}]})
+        if request.url.path=='/api/chat':
+            prompt=json.loads(request.content)['messages'][0]['content']
+            answer='Quietly witty.' if 'BROWSER STYLE CHECK' in prompt else 'Of course.'
+            return httpx.Response(200,json={'done':True,'message':{'role':'assistant','content':answer}})
         return httpx.Response(404)
     fixture.app.state.model_services.transport=httpx.MockTransport(handle)
     fixture.app.state.fleet.conversation.transport=httpx.MockTransport(handle)
@@ -55,7 +59,7 @@ async def check():
     port, debug = free_port(), free_port()
     base = f'http://127.0.0.1:{port}'
     chrome_path = os.environ.get('CHROME_BIN') or shutil.which('chromium') or r'C:\Program Files\Google\Chrome\Application\chrome.exe'
-    artifacts = ROOT/'artifacts'/'model-host'
+    artifacts = Path(os.environ.get('ADAM_MODEL_HOST_ARTIFACTS', ROOT/'artifacts'/'model-host'))
     artifacts.mkdir(parents=True, exist_ok=True)
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     with tempfile.TemporaryDirectory(prefix='adam-host-browser-') as profile, (artifacts/'browser.log').open('w') as log:
@@ -145,15 +149,38 @@ async def check():
                 # Show the phone configuration for layout verification.
                 await js("document.querySelector('#host_url').value='http://phone.test';document.querySelector('#mode').value='conversation_only';document.querySelector('#mode').dispatchEvent(new Event('change'));document.querySelector('#refreshModels').click()")
                 await until("!document.querySelector('#refreshModels').disabled")
+                assert await js("fetch('/api/fixture/model-calls').then(r=>r.json()).then(c=>c.length>0 && c.every(x=>x[0]==='GET'))")
+                # The personality editor saves separately from pending routing changes.
+                assert await js("document.querySelector('#personality').value.includes('butler')")
+                await js("document.querySelector('#personality').value='BROWSER STYLE CHECK';document.querySelector('#personality').dispatchEvent(new Event('input'));document.querySelector('#conversation-sample').selectedIndex=1;document.querySelector('#conversation-sample').dispatchEvent(new Event('change'));document.querySelector('#testConversation').click()")
+                assert await js("document.querySelector('#conversation-question').value==='Good morning, Adam.' && document.querySelector('#conversation-answer').textContent.includes('Save your personality')")
+                await js("document.querySelector('#savePersonality').click()")
+                await until("!document.querySelector('#savePersonality').disabled")
+                assert await js("fetch('/api/processing/settings').then(r=>r.json()).then(s=>s.mode==='prefer_remote')")
+                await js("document.querySelector('#testConversation').click()")
+                await until("!document.querySelector('#testConversation').disabled")
+                assert await js("!document.querySelector('#browserSpeak').checked && document.querySelector('#conversation-playback button')?.textContent==='Play reply'")
+                assert await js("document.querySelector('#conversation-answer').textContent==='Quietly witty.' && document.querySelector('#conversation-provider').textContent.includes('Model host')")
+                await cdp('Page.navigate',{'url':base+'/models'})
+                await until("document.querySelector('#processingForm')?.hidden===false && !document.querySelector('#refreshModels').disabled")
+                assert await js("document.querySelector('#personality').value==='BROWSER STYLE CHECK'")
+                await js("document.querySelector('#resetPersonality').click()")
+                assert await js("document.querySelector('#personality').value.includes('butler')")
+                assert await js("fetch('/api/conversation/personality').then(r=>r.json()).then(s=>s.personality==='BROWSER STYLE CHECK')")
+                await js("document.querySelector('#savePersonality').click()")
+                await until("!document.querySelector('#savePersonality').disabled")
+                assert await js("fetch('/api/conversation/personality').then(r=>r.json()).then(s=>s.personality===s.default_personality)")
                 for width,label in ((1280,'desktop'),(390,'mobile')):
                     await cdp('Emulation.setDeviceMetricsOverride',dict(width=width,height=1000,deviceScaleFactor=1,mobile=width<500))
                     await js('window.scrollTo(0,0)')
                     assert await js('document.documentElement.scrollWidth<=window.innerWidth')
                     shot=await cdp('Page.captureScreenshot',{'format':'png'})
                     (artifacts/('models-'+label+'.png')).write_bytes(base64.b64decode(shot['data']))
-                assert await js("fetch('/api/fixture/model-calls').then(r=>r.json()).then(c=>c.length>0 && c.every(x=>x[0]==='GET'))")
+                    await js("document.querySelector('#personality').scrollIntoView({block:'center'})")
+                    shot=await cdp('Page.captureScreenshot',{'format':'png'})
+                    (artifacts/('personality-'+label+'.png')).write_bytes(base64.b64decode(shot['data']))
                 assert not errors, errors
-                print('PASS: phone routing save, read-only discovery, offline preservation, stale-result rejection, detected-mode review, desktop/mobile layout')
+                print('PASS: phone routing, read-only discovery, offline preservation, stale-result rejection, personality save/reload/reset, unsaved preview guard, model prompt, provider label, desktop/mobile layout')
         finally:
             if chrome:
                 chrome.terminate();chrome.wait(timeout=10)

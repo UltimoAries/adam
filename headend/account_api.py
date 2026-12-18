@@ -23,6 +23,7 @@ class UserEdit(BaseModel):
     username: str = Field(min_length=3, max_length=40)
     role: Literal['admin', 'controller', 'viewer']
     enabled: bool
+    stay_signed_in: bool | None = None
 
 
 class PasswordChange(BaseModel):
@@ -114,7 +115,7 @@ def add_account_routes(router, state, service):
     async def edit(request: Request, user_id: int):
         user = member(request, admin=True)
         options = await private_body(request, UserEdit)
-        return await asyncio.to_thread(state.edit_user, user['id'], user_id, options.username, options.role, options.enabled)
+        return await asyncio.to_thread(state.edit_user, user['id'], user_id, options.username, options.role, options.enabled, options.stay_signed_in)
 
     @router.delete('/api/users/{user_id}')
     def delete(request: Request, user_id: int):
