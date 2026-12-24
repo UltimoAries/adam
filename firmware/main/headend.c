@@ -415,10 +415,77 @@ static bool ack(const config_t *cfg,const char *id,const char *status)
     snprintf(body,sizeof(body),"{\"status\":\"%s\"}",status);
     return request(cfg,path,body,response,sizeof(response));
 }
-static bool play_page(const config_t *cfg,const char *id,unsigned length,bool interruptible)
+static bool playback_cancelled(void)
+{
+    portENTER_CRITICAL(&guard);
+    bool stopped=cancelled;
+    portEXIT_CRITICAL(&guard);
+    return stopped;
+}
+
+// Each authenticated GET continues one logical page at a byte offset. The
+// producer can still be speaking the next sentence while the DAC consumes the
+// published prefix. There is only one warmup, interruption monitor and ACK pair.
+static bool play_buffered(const config_t *cfg,const char *id,bool interruptible)
+{
+    enum { MAX_BYTES=480000, PREBUFFER=5120 };
+    int16_t *pcm=heap_caps_malloc(MAX_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if (!pcm) { ack(cfg,id,"failed");return false; }
+    unsigned received=0,playback=0;
+    bool complete=false,ok=true,monitor=false;
+    int64_t start=esp_timer_get_time();
+    reply_interrupted=false;
+    while (ok && !complete) {
+        if (playback_cancelled() || (playback && !audio_clip_busy()) ||
+                esp_timer_get_time()-start>24000000) { ok=false;break; }
+        char path[96];
+        snprintf(path,sizeof(path),"pages/%.32s/parts/%u",id,received);
+        esp_http_client_handle_t h=client(cfg,path,HTTP_METHOD_GET);
+        ok=h && esp_http_client_open(h,0)==ESP_OK;
+        int64_t length=ok?esp_http_client_fetch_headers(h):-1;
+        char flag=0;
+        ok=ok && esp_http_client_get_status_code(h)==200 && length>=1 &&
+           length<=MAX_BYTES-received+1 && (length&1) &&
+           esp_http_client_read(h,&flag,1)==1 && (flag==0 || flag==1);
+        unsigned left=ok?(unsigned)length-1:0;
+        if (ok && flag && received+left<3200) ok=false;
+        do {
+            if (!ok || playback_cancelled() || esp_timer_get_time()-start>24000000) { ok=false;break; }
+            if (left) {
+                int n=esp_http_client_read(h,(char *)pcm+received,left>4096?4096:left);
+                if (n<=0 || (unsigned)n>left) { ok=false;break; }
+                received+=(unsigned)n;
+                left-=(unsigned)n;
+            }
+            complete=flag && !left;
+            if (!playback && (received>=PREBUFFER || complete)) {
+                if (!ack(cfg,id,"playing") || playback_cancelled()) { ok=false;break; }
+                monitor=interruptible && barge_begin();
+                playback=audio_play_buffered(pcm,received/2,complete);
+                ok=playback!=0;
+            } else if (playback) {
+                ok=audio_publish_frames(playback,received/2,complete);
+            }
+        } while (ok && left);
+        if (h) esp_http_client_cleanup(h);
+        if (ok && length==1 && !complete) vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (playback) {
+        if (!ok && audio_clip_busy()) audio_stop();
+        while (audio_clip_busy()) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (monitor) reply_interrupted=barge_end();
+    ok=ok && complete && !playback_cancelled() && audio_message_delivered(playback);
+    free(pcm);
+    bool confirmed=ack(cfg,id,reply_interrupted?"interrupted":ok?"delivered":"failed");
+    return ok && confirmed;
+}
+
+static bool play_page(const config_t *cfg,const char *id,unsigned length,bool interruptible,bool buffered)
 {
     if (!safe_id(id,32,true) || !length || length>480000 || length%2) return false;
     if (mic_recording() || audio_is_playing() || audio_clip_busy()) return false;
+    if (buffered) return play_buffered(cfg,id,interruptible);
     char path[100]; snprintf(path,sizeof(path),"pages/%s/audio",id);
     int16_t *pcm=heap_caps_malloc(length,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (!pcm) return false;
@@ -577,7 +644,7 @@ static void task(void *unused)
             }
             portEXIT_CRITICAL(&guard);
             char path[440];
-            snprintf(path,sizeof(path),"poll?firmware=" ADAM_FIRMWARE_ID "&intercom=1&followup=1&followup_version=2&wake_model=%s&busy=%d%s%s",wake_model_id(),
+            snprintf(path,sizeof(path),"poll?firmware=" ADAM_FIRMWARE_ID "&buffered=1&intercom=1&followup=1&followup_version=2&wake_model=%s&busy=%d%s%s",wake_model_id(),
                      headend_busy() || mic_recording() || audio_is_playing() || audio_clip_busy(),
                      dismissed[0]?"&dismissed=":"",dismissed);
             bool ok=request(&cfg,path,NULL,poll_response,sizeof(poll_response));
@@ -611,7 +678,8 @@ static void task(void *unused)
                         // capture wins; the server's offer lease will retry.
                         if (reserve) {
                             bool played=play_page(&cfg,id->valuestring,(unsigned)bytes->valuedouble,
-                                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root,"interruptible")));
+                                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root,"interruptible")),
+                                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root,"buffered")));
                             portENTER_CRITICAL(&guard); paging=false; if (played) ++pages_done; else if (!reply_interrupted) ++failures; portEXIT_CRITICAL(&guard);
                             const cJSON *follow=cJSON_GetObjectItemCaseSensitive(root,"followup_seconds");
                             portENTER_CRITICAL(&guard);

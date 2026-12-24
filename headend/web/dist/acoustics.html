@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Speaker comparison · ADAM</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/navigation.css">
+  <link rel="stylesheet" href="/assets/acoustics.css">
+  <script src="/assets/navigation.js" defer></script>
+  <script src="/assets/phone-test.js" defer></script>
+  <script src="/assets/acoustics.js" defer></script>
+</head>
+<body data-mode="phone">
+<main>
+  <nav class="adam-navigation" data-adam-navigation aria-label="Main navigation"></nav>
+  <header>
+    <a class="eyebrow" href="/bench">← AUDIO BENCH</a>
+    <h1>Speaker comparison<span class="dot">.</span></h1>
+    <p>Place both mounts side by side at the same height. Center the phone across the room, facing both speakers.</p>
+  </header>
+  <div class="switch" aria-label="Comparison mode" role="group">
+    <button id="automatic" aria-pressed="true">Phone test</button>
+    <button id="manual" aria-pressed="false">Single trial</button>
+  </div>
+
+  <div id="pair"></div>
+  <template id="speaker">
+    <section class="panel speaker">
+      <div class="choose"><b class="mount"></b><select></select><span class="state"></span></div>
+      <p class="hardware"></p>
+      <div class="score"></div>
+      <div class="reading"></div>
+      <p class="outcome"></p>
+    </section>
+  </template>
+
+  <section class="panel controls" aria-label="Trial controls">
+    <div class="settings">
+      <label class="phone">Wake trials
+        <select id="repeats">
+          <option value="1">3 · Quick check</option>
+          <option value="3" selected>9 · Standard</option>
+          <option value="5">15 · Extended</option>
+        </select>
+      </label>
+      <label class="phone">Left mount
+        <select id="left"><option>V4</option><option>V5</option></select>
+      </label>
+      <label class="single">Test
+        <select id="mode">
+          <option value="wake">Wake &amp; request</option>
+          <option value="pickup">Microphone pickup</option>
+        </select>
+      </label>
+      <label class="single">Speakers
+        <select id="target">
+          <option value="both">Both together</option>
+          <option value="V4">V4 only</option>
+          <option value="V5">V5 only</option>
+        </select>
+      </label>
+      <label>Distance or position<input id="position" maxlength="64" placeholder="e.g. 12 ft, straight ahead"></label>
+    </div>
+    <div class="phone source">
+      <label>Recording
+        <select id="voice"><option value="default">Built-in voice</option><option value="file">My recording</option></select>
+      </label>
+      <p id="duration"></p>
+    </div>
+    <div id="fileBox" hidden>
+      <p>Choose a local recording of “Hey Adam, what time is it?” up to four seconds long. The phone plays the file locally.</p>
+      <div class="file"><input id="sample" aria-label="Local voice sample" type="file" accept="audio/*"><button class="text-button" id="remove">Clear file</button></div>
+    </div>
+    <p id="instructions"></p>
+    <div class="stage">
+      <div>
+        <span class="eyebrow" id="phase" role="status">Ready</span>
+        <h2>“Hey Adam, what time is it?”</h2>
+      </div>
+      <button class="primary" id="start" disabled>Start phone test</button>
+      <button class="subtle" id="cancel" hidden>Cancel trial</button>
+    </div>
+    <div id="running" hidden>
+      <progress id="progress" value="0" max="12"></progress>
+      <p id="step"></p>
+    </div>
+    <p class="warning" role="alert" id="warning" hidden></p>
+    <p class="phone fine">Keep the page visible, the screen awake and the media volume fixed. Turn off Bluetooth audio. Swap left and right, then repeat to check for a position effect.</p>
+    <p class="fine">Only the speakers under test suppress wake actions during the trial. Other speakers can still respond. Normal recording and archive settings apply.</p>
+  </section>
+
+  <section class="phone log" aria-labelledby="savedTitle">
+    <div class="toolbar">
+      <h2 id="savedTitle">Phone test results</h2>
+      <button id="saveCsv" disabled>Export CSV</button>
+    </div>
+    <p>The head end keeps the last 20 runs, including completed steps from stopped tests.</p>
+    <select id="saved" aria-label="Saved phone tests" hidden></select>
+    <div class="panel" id="report" hidden>
+      <h2 id="verdict"></h2>
+      <p id="insight"></p>
+      <table>
+        <thead><tr><th>Paired trials</th><th>V4</th><th>V5</th></tr></thead>
+        <tbody id="numbers"></tbody>
+      </table>
+      <p class="fine" id="counts"></p>
+    </div>
+    <details>
+      <summary>How to compare the mounts</summary>
+      <p>Compare complete requests first. Each needs a wake upload and a transcript containing “what time is it”. A miss means no wake upload while the unit continued polling. Failed connections are excluded for both sides.</p>
+      <p>Pickup uses the loudest 200 ms of the prompted recording after both chimes. Margin is the difference from the earlier quiet room level. Clipped pairs are excluded from these medians. The difference is measured per pair.</p>
+      <p>The three playback levels are digital changes on the phone. Wake chimes can influence a neighboring speaker. If both always wake, try a quieter run. If neither wakes, try closer or use your own recording.</p>
+      <p>Repeat with the units exchanged between mounts to check whether a result follows the hardware. Update the V4 and V5 speaker selections to match.</p>
+    </details>
+    <details id="steps" hidden><summary>Individual trials</summary><div id="phoneHistory"></div></details>
+  </section>
+  <section class="single log" aria-labelledby="logTitle">
+    <div class="toolbar">
+      <h2 id="logTitle">Trial log</h2>
+      <button id="undo" class="subtle" disabled>Undo last</button>
+      <button id="export" disabled>Export CSV</button>
+    </div>
+    <p id="logHelp">Results stay in this page until you leave. Export before closing.</p>
+    <div id="history"></div>
+    <details>
+      <summary>How to read the results</summary>
+      <p>Repeat 10 times at each position. Scores above use the selected mode, position, source and speaker. Compare the same number of trials and keep microphone gain fixed. Room noise, distance and angle all affect the results.</p>
+      <p>A wake is a completed on-device wake upload. A miss means no upload arrived and the speaker kept polling. Connection failures are excluded. A request matches when the transcript contains “what time is it”. Misses count against request success. Transcription errors are excluded from that score.</p>
+      <p>Wake level uses the loudest 200 ms in the last 1.5 seconds before the cue. Pickup level uses the loudest 200 ms of the entire prompted phrase. Room level is estimated from earlier quiet audio. Margin shows how far the signal rises above that level. Digital levels are relative to full scale (dBFS). Less negative is louder. The median includes measured attempts only.</p>
+    </details>
+  </section>
+</main>
+</body>
+</html>

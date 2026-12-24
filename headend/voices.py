@@ -1,5 +1,6 @@
 """Local, versioned voice profiles with atomic package import and bounded inference."""
 import json
+from collections import OrderedDict
 import os
 from pathlib import Path
 import shutil
@@ -184,6 +185,8 @@ class VoiceService:
         self.registry=VoiceRegistry(directory,builtin)
         self.runtime=runtime or PiperRuntime(Path(directory)/'work')
         self.lock=threading.Lock()
+        # Only spoken replies are cached. Explicit previews still exercise Piper.
+        self._replies = OrderedDict()
 
     def close(self):
         if hasattr(self.runtime,'close'):
@@ -199,9 +202,29 @@ class VoiceService:
 
     def synthesize(self,text,voice_id=None):
         from .clips import parse_wav,mono_16k
-        wav,details=self.generate(text,voice_id)
-        rate,samples=parse_wav(wav)
-        return mono_16k(rate,samples,1)[0]
+        if not isinstance(text,str) or not 1<=len(text.strip())<=200:
+            raise ValueError('Use 1–200 characters of speech')
+        if not self.lock.acquire(blocking=False):
+            raise ValueError('Voice generation/import is busy; try again shortly')
+        try:
+            manifest,path,_ = self.registry.resolve(voice_id)
+            key = (manifest.model_dump_json(), text.strip())
+            if key in self._replies:
+                # Preserve the worker's per-call package integrity guarantee.
+                if validate_files(path).model_dump_json() != key[0]:
+                    raise ValueError('Voice package changed')
+                self._replies.move_to_end(key)
+                return self._replies[key]
+            wav,_ = self.runtime.synthesize(path, key[1])
+            rate,samples = parse_wav(wav)
+            pcm = mono_16k(rate,samples,1)[0]
+            if 3200 <= len(pcm) <= 480000 and any(pcm):
+                self._replies[key] = pcm
+                while len(self._replies)>64 or sum(map(len,self._replies.values()))>4*1024**2:
+                    self._replies.popitem(last=False)
+            return pcm
+        finally:
+            self.lock.release()
 
     def import_package(self,path):
         if not self.lock.acquire(blocking=False):raise ValueError('Voice generation/import is busy; try again shortly')
@@ -210,5 +233,7 @@ class VoiceService:
 
     def remove(self,key):
         if not self.lock.acquire(blocking=False):raise ValueError('Wait for voice generation to finish before removing a voice')
-        try:self.registry.remove(key)
+        try:
+            self.registry.remove(key)
+            self._replies.clear()
         finally:self.lock.release()

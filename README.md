@@ -107,9 +107,10 @@ speaker/microphone unit and a Python head-end.
 
 ## Hardware Target & Setup Notes
 
-Current source firmware targets are **`v34-185`** and **`v34-146`**. Check the
-dashboard or `status` over USB for the version actually installed on each unit;
-updating the head-end does not flash speakers.
+Current source firmware targets are **`v35-185`** and **`v35-146`**. Check the
+dashboard or `status` over USB for the version installed on each unit.
+Updating the head-end does not flash speakers. Older speakers still receive
+complete pages when the head-end supports [buffered replies](docs/BUFFERED_REPLIES.md).
 
 - **Target unit:** **Waveshare ESP32-S3-Touch-LCD-1.85C-BOX V2** (`ESP32-S3`,
   16 MB flash, 8 MB octal PSRAM, ST77916 360×360 QSPI round LCD, CST816 touch,
@@ -205,12 +206,12 @@ back to standard Windows installations (`%USERPROFILE%\.espressif` or
 `C:\Espressif\esp-idf`):
 
 ```powershell
-# Original 1.85C BOX V2 (v34-185):
+# Original 1.85C BOX V2 (v35-185)
 .\tools\idf.ps1 -DIDF_TARGET=esp32s3 build
 # Replace COM6 with your unit's serial port:
 .\tools\idf.ps1 -p COM6 flash
 
-# Non-suffixed 1.46 only (v33-146), using its own USB port:
+# Non-suffixed 1.46 only (v35-146), using its own USB port
 .\tools\idf146.ps1 build
 .\tools\idf146.ps1 -p <new-board-port> flash
 ```
@@ -260,6 +261,9 @@ interface.
 ### Architecture & Features
 - [Head-end architecture & device HTTP protocol](docs/HEADEND_NETWORK.md)
 - [Conversation routing & LLM fallback](docs/CONVERSATION.md)
+- [Buffered spoken replies and speaker compatibility](docs/BUFFERED_REPLIES.md)
+- [Browser voice kiosk and wake detection](docs/KIOSK_VOICE.md)
+- [Wi-Fi speaker comparison and phone tests](docs/HEADEND_TEST_UI.md#compare-installed-speakers)
 - [Home Assistant inventory & spoken controls](docs/HOME_ASSISTANT.md)
 - [RTSP cameras, gesture actions & event snapshots](docs/CAMERAS.md)
 - [Information queries & Open-Meteo weather](docs/INFORMATION_QUERIES.md)
@@ -293,6 +297,7 @@ Run the offline synthetic test suites (no physical hardware or network access re
 ```powershell
 .\headend\.venv\Scripts\python.exe -m unittest discover -s headend -t . -q
 .\headend\.venv\Scripts\python.exe tools/test_gpu_control.py
+node --test tools/test_phone_comparison.js
 ```
 
 End-to-end browser verification (`tools/check_fleet_browser.py`) uses a headless

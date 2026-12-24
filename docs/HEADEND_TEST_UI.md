@@ -19,6 +19,98 @@ While paired speakers stream over Wi-Fi on `/`, the **Record / Fetch / Replay**
 device controls on `/bench` operate over a local USB Serial/JTAG connection
 (default `COM6`; override with `VOICE_USB_PORT`).
 
+## Compare installed speakers
+
+Open **Audio bench → Compare two Wi-Fi speakers** (`/acoustics`) as an administrator.
+Choose the speakers in V4 and V5. For site-specific defaults, an optional private
+`headend/data/acoustic-mounts.json` maps paired unit IDs to `"V4"` and `"V5"`.
+The dropdowns only change the current comparison. No flashing or USB cable is needed.
+
+### Automatic phone test
+
+1. Place the mounted speakers next to each other, facing the same way with both
+   mic openings clear. Keep the units at equal height and distance from the
+   phone. Turn off Bluetooth audio and use a fixed media volume.
+2. Open **Phone test** on the phone. Verify the speaker assignments, select
+   the left mount and enter the distance. Tap **Start phone test** once.
+   The phone plays “Hey Adam, what time is it?” from a built-in recording.
+   **My recording** lets you use a local 0.5–4 second file of that phrase.
+   The browser does not send the file to the server. The speaker microphones
+   still capture the sound and the usual archive and clip settings apply.
+3. Keep the screen awake and this tab visible. The page requests a screen
+   wake lock where available. Changing tabs, locking the phone or tapping
+   **Stop test** stops further trials. A recording already started may finish.
+4. Run again with the mounts swapped left to right, keeping the phone fixed.
+   If you can, also exchange the speaker units between the two mounts and
+   reselect their V4/V5 assignments. A result that follows the unit can be due
+   to that microphone rather than its mount. Try a second distance and a real
+   voice sample before making a final choice.
+
+Each run starts with three full-level pickup trials after the chimes settle.
+Wake trials repeat at 0, −6 and −12 dB relative to the recording's playback
+level. Quick, Standard and Extended run one, three or five cycles, respectively.
+These are digital gain settings. Actual acoustic output depends on the phone.
+The phone waits for each result and allows 2.2 seconds for the speakers to
+reset. During wake trials one unit's chime might affect its neighbor.
+
+Compare full requests first, then wakes at each level. An invalid result on
+either side removes the pair from scoring. Transcription failures exclude the
+pair from the request comparison. A verified missing upload still counts as a
+miss. Pickup medians use paired, unclipped measurements with a usable noise
+estimate. The margin comparison is the median of the paired differences.
+If both units score perfectly, lower the phone volume for a new run.
+
+After playback and scoring finish for each step, the phone saves the paired
+results on the head end. Administrators can reopen and export the last 20
+runs, including partial ones. The comparison log stores measurements, outcomes,
+the time, source type, position, left mount and device details in
+`acoustic_results`. It stores no audio, filenames or transcript text. The
+built-in voice (`headend/web/dist/comparison-voice.pcm`, 16 kHz mono signed
+16-bit little-endian) is a fixed synthetic sample generated with OpenAI Sound.
+
+### Single trial
+
+1. Choose **Both together** for a common listening position. To compare across
+   different rooms, use **V4 only** and **V5 only** at the same measured distance,
+   height and angle. Enter the same position label for both. Keep the same
+   microphone gain and playback volume. The device does not report gain over Wi-Fi.
+2. Start a trial, stay quiet, then say **“Hey Adam, what time is it?”** once
+   on the signal. Optionally choose the same short local audio file on each run.
+   The browser plays the file through its current output. The selected speakers
+   record what they hear. Other speakers can still respond normally.
+3. Run at least ten attempts per position. Use **Undo last** if you missed the
+   signal. Single trials are page-local. Export the CSV before leaving the page.
+   Undo only changes this log.
+   Normal Wi-Fi recording, STT and archive settings still apply. No extra audio
+   store is created.
+
+**Wake & request** leaves on-device detection running. The server watches for
+the first real wake upload per selected speaker. The window lasts at most
+eight seconds including a 2.5-second quiet countdown. Test uploads are tagged
+at arrival and never dispatch commands or speak replies, even if recognition
+finishes later. A miss requires a subsequent idle poll within three seconds.
+No upload can mean a missed wake or a failed upload. Busy, interrupted or
+unconfirmed attempts are excluded. Only successful uploads have level data.
+The request score checks for the words “what time is it” in the transcript.
+Misses count against that score. STT errors do not.
+
+**Microphone pickup** issues a single eight-second Listen per selected speaker.
+Wake inference pauses during Listen. The prompt waits for all uploads to start
+and allows 1.6 seconds for the last chime to settle. A start difference over
+two seconds invalidates the pair. The devices poll independently, so this
+comparison is not sample-synchronized. Cancel stops scoring and pending offers.
+An already-started recording finishes on the speaker.
+
+Levels are the strongest 200 ms RMS in the original 16 kHz mono PCM, measured
+in dBFS before STT gain. Wake uses up to 1.5 seconds immediately before the
+trigger. Pickup covers the prompted phrase from 0.1 seconds before the signal
+through four seconds after it. Room level uses the median 20 ms frame power
+from the earlier pre-roll or the quiet interval after the Listen cue. Margin
+is the difference in dB. Insufficient history and digital silence can leave
+fields blank. Use wake and request rates as the primary measures and pickup
+levels to investigate differences. Room acoustics remain a factor unless you
+compare both mounts in the same location with the same speaker.
+
 ## Using the diagnostic bench
 
 1. **Record 8 sec** starts a local stereo diagnostic capture on a USB-connected

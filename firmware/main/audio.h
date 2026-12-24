@@ -13,6 +13,9 @@ bool audio_is_playing(void);
 void audio_status(void);
 bool audio_diagnostic_loopback(bool enable);
 unsigned audio_play_message(const int16_t *pcm,unsigned frames);
+// The caller owns a fixed, append-only 15 s buffer until audio_clip_busy() clears.
+unsigned audio_play_buffered(const int16_t *pcm,unsigned frames,bool complete);
+bool audio_publish_frames(unsigned id,unsigned frames,bool complete);
 bool audio_message_delivered(unsigned id);
 bool audio_stream_start(void);
 bool audio_stream_ready(void);

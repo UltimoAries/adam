@@ -27,23 +27,28 @@ from headend.clips import parse_wav
 from tools.check_accounts_browser import free_port
 
 
-async def check(positives, scalar=False):
+async def check(positives, scalar=False, *, web_root=None):
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *_): pass
-    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(ROOT/'headend/web/dist')))
+    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=str(web_root or ROOT/'headend/web/dist')))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     debug = free_port()
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    with tempfile.TemporaryDirectory(prefix='adam-wake-check-') as scratch:
+    page_url = f'http://127.0.0.1:{server.server_port}/wake/LICENSES.txt'
+    with tempfile.TemporaryDirectory(prefix='adam-wake-check-', ignore_cleanup_errors=True) as scratch:
         with open(Path(scratch)/'chrome.log', 'w') as log:
             chrome = subprocess.Popen([os.environ.get('CHROME_BIN',r'C:\Program Files\Google\Chrome\Application\chrome.exe'),
                 '--headless=new','--no-sandbox',*(['--js-flags=--no-wasm-simd'] if scalar else []),f'--remote-debugging-port={debug}',f'--user-data-dir={scratch}/profile',
-                f'http://127.0.0.1:{server.server_port}/wake/LICENSES.txt'],stdout=log,stderr=log,creationflags=flags)
+                page_url],stdout=log,stderr=log,creationflags=flags)
             try:
                 for _ in range(100):
                     try:
-                        target = next(t for t in httpx.get(f'http://127.0.0.1:{debug}/json').json() if t['type']=='page'); break
+                        pages = httpx.get(f'http://127.0.0.1:{debug}/json',timeout=1).json()
+                        target = next(t for t in pages if t['type']=='page' and t['url']==page_url)
+                        break
                     except (httpx.HTTPError, StopIteration): await asyncio.sleep(.1)
+                else:
+                    raise RuntimeError('The wake test page did not open')
                 seq=0
                 async with websockets.connect(target['webSocketDebuggerUrl'],max_size=8*1024*1024) as ws:
                     async def js(expression):
@@ -56,6 +61,13 @@ async def check(positives, scalar=False):
                                 value=result['result']
                                 if 'exceptionDetails' in value: raise AssertionError(value)
                                 return value.get('result',{}).get('value')
+                    # Chrome can expose a target while the execution context still belongs to about:blank.
+                    for _ in range(100):
+                        if await js("location.href === "+json.dumps(page_url)+" && document.readyState === 'complete'"):
+                            break
+                        await asyncio.sleep(.1)
+                    else:
+                        raise RuntimeError('The wake test page did not finish loading')
                     await js("""window.worker = new Worker('/wake/worker.js');
                     window.resetWorker = () => {worker.terminate();worker=new Worker('/wake/worker.js');return send({type:'init'})};
                     window.send = data => new Promise((resolve,reject)=>{
@@ -86,8 +98,14 @@ async def check(positives, scalar=False):
                     assert not (await feed(np.zeros(80000,dtype='<i2')))['detected']
                     await js('worker.terminate()')
                     print(json.dumps(dict(silence=silence,tone=tone,positive_count=len(results),reset=True)))
+                    await ws.send(json.dumps(dict(id=seq+1,method='Browser.close')))
+                    await asyncio.to_thread(chrome.wait, timeout=10)
             finally:
-                chrome.terminate();chrome.wait(timeout=10);server.shutdown();server.server_close()
+                if chrome.poll() is None:
+                    chrome.terminate()
+                    chrome.wait(timeout=10)
+                server.shutdown()
+                server.server_close()
 
 
 if __name__=='__main__':

@@ -14,7 +14,7 @@
     "tensor_arena_size": 65536,
     "minimum_esphome_version": "2024.7.0"
   },
-  "model_id": "hey_adam-20261030-c60f0456",
+  "model_id": "hey-adam-cadence-128-2212dfcc",
   "development": true,
-  "sha256": "c60f04560e1dadad6ef907552c5a7b2af34171faadd79016c50319f51058d902"
+  "sha256": "2212dfcc0b47529fb22f1d3b78971067d548676de5193a73bab4fea891abf77e"
 }

@@ -19,14 +19,18 @@
   if (!contextId && window.isSecureContext) { contextId = id(); sessionStorage.setItem('adam-kiosk-context', contextId); }
   let signedIn = false, capable = false, mode = 'ready', epoch = 0, context, workletLoaded = false;
   let stream, source, capture, watchdog, frames = [], total = 0, speech = 0, quiet = 0;
-  let audioBuffer, playback, wakeLock, wantAwake = false, polling = false, activeRequest;
+  let replyUrl, audioBuffer, playbackEnd = 0, playbackGeneration = 0, autoReply = false, loadingReplay = false;
+  const playback = new Set();
+  let wakeLock, wantAwake = false, polling = false, activeRequest;
   let wantWake = false, wakeListener, rearmTimer;
-  const screen=new AdamKioskScreen(()=>signedIn && mode==='ready' && !playback && !activeRequest);
+  const screen=new AdamKioskScreen(()=>signedIn && mode==='ready' && !playback.size && !loadingReplay && !activeRequest);
   const views=new AdamKioskViews(screen,api);
   function createContext() {
     const next=new AudioContext();workletLoaded=false;
     next.addEventListener('statechange',()=>{
-      if(context===next && wantWake && ['suspended','interrupted','closed'].includes(next.state)){
+      if(context===next && ['suspended','interrupted','closed'].includes(next.state)){
+        stopReply();
+        if (!wantWake) return;
         disableWake('Audio was interrupted. Enable Hey Adam again when ready.');
         if(['recording','finishing'].includes(mode))cancel('Recording cancelled because audio was interrupted.');
       }
@@ -40,9 +44,9 @@
   }
   function rearmWake() {
     clearTimeout(rearmTimer);
-    if(!wantWake || !signedIn || mode!=='ready' || playback || document.hidden || !navigator.onLine || wakeListener)return;
+    if(!wantWake || !signedIn || mode!=='ready' || playback.size || loadingReplay || activeRequest || document.hidden || !navigator.onLine || wakeListener)return;
     rearmTimer=setTimeout(async()=>{
-      if(!wantWake || !signedIn || mode!=='ready' || playback || document.hidden)return;
+      if(!wantWake || !signedIn || mode!=='ready' || playback.size || loadingReplay || activeRequest || document.hidden)return;
       const listener=new AdamWake(wakeDetected,message=>disableWake(message)); wakeListener=listener;
       $('connection').textContent='Starting wake microphone…';
       await listener.start(context);
@@ -80,10 +84,10 @@
   }
   function wakeDetected(recording) {
     wakeListener=null;
-    if(!wantWake || !signedIn || mode!=='ready' || document.hidden || playback){
+    if(!wantWake || !signedIn || mode!=='ready' || document.hidden || playback.size || activeRequest){
       recording.capture.disconnect();recording.source.disconnect();recording.stream.getTracks().forEach(t=>t.stop());return;
     }
-    const current=++epoch;stopReply();audioBuffer=null;$('play').hidden=true;
+    const current=++epoch;stopReply();replyUrl=audioBuffer=null;$('play').hidden=true;
     ({stream,source,capture}=recording);frames=recording.frames;total=frames.reduce((n,f)=>n+f.length,0);speech=quiet=0;
     $('transcript').textContent=$('answer').textContent='—';
     handleCapture(current);state('recording','Hey Adam heard you. Speak your command…');
@@ -105,7 +109,29 @@
     clearTimeout(watchdog); capture?.disconnect(); source?.disconnect();
     stream?.getTracks().forEach(t => t.stop()); capture = source = stream = null; $('level').value = 0;
   }
-  function stopReply() { if (playback) { playback.onended = null; try { playback.stop(); } catch {} playback = null; } }
+  function stopReply() {
+    autoReply = loadingReplay = false; playbackGeneration++; playbackEnd = 0;
+    for (const node of playback) {
+      node.onended = null;
+      try { node.stop(); } catch {}
+      node.disconnect();
+    }
+    playback.clear();
+  }
+  function queueAudio(buffer) {
+    const node = context.createBufferSource();
+    node.buffer = buffer; node.connect(context.destination);
+    const start = Math.max(context.currentTime, playbackEnd);
+    node.onended = () => {
+      playback.delete(node); node.disconnect();
+      if (!playback.size) { screen.activity(); rearmWake(); }
+    };
+    node.start(start); playback.add(node); playbackEnd = start + buffer.duration;
+  }
+  async function loadAudio(url) {
+    const raw = await (await api(url)).arrayBuffer();
+    return context.decodeAudioData(raw);
+  }
   function cancel(message = 'Recording cancelled. Tap to speak when ready.') {
     epoch++; stopMic(); frames = []; state('ready', message);
   }
@@ -113,7 +139,7 @@
     views.stop();
     screen.stop();
     disableWake();
-    signedIn = false; epoch++; stopMic(); stopReply(); frames = []; audioBuffer = null;
+    signedIn = false; epoch++; stopMic(); stopReply(); frames = []; replyUrl = audioBuffer = null;
     context?.close().catch(()=>{}); context = null; workletLoaded = false;
     wakeLock?.release().catch(()=>{}); wantAwake = false;
     sessionStorage.removeItem('adam-kiosk-pending'); activeRequest = null;
@@ -145,7 +171,7 @@
     if (!signedIn || !capable || busy()) return;
     if (mode === 'recording') { finish(); return; }
     pauseWake();
-    stopReply(); audioBuffer = null; $('play').hidden = true;
+    stopReply(); replyUrl = audioBuffer = null; $('play').hidden = true;
     const current = ++epoch; frames = []; total = speech = quiet = 0;
     $('transcript').textContent = $('answer').textContent = '—'; state('preparing','Allow microphone access to speak to ADAM.');
     try {
@@ -169,10 +195,11 @@
     stopMic();
     if (total < 1600 || speech < 1600) { cancel('I did not hear enough speech. Tap to try again.'); return; }
     const body = wav(); frames = []; const requestId = id(); activeRequest = requestId;
+    autoReply = !document.hidden && context.state === 'running';
     sessionStorage.setItem('adam-kiosk-pending',requestId);
     state('sending','Sending your command…');
     try {
-      const headers = {'Content-Type':'audio/wav','X-Context-ID':contextId};
+      const headers = {'Content-Type':'audio/wav','X-Context-ID':contextId,'X-Kiosk-Early-Audio':'1'};
       if ($('speaker').value) headers['X-Speaker-ID'] = $('speaker').value;
       await api(`/api/kiosk/commands/${requestId}`,{method:'POST',headers,body});
     } catch (error) {
@@ -184,6 +211,10 @@
   }
   async function poll(requestId) {
     if (polling) return; polling = true; const deadline = Date.now()+150000;
+    const path = `/api/kiosk/commands/${requestId}/audio`, replyEpoch = epoch;
+    const canPlay = () => autoReply && signedIn && activeRequest === requestId && epoch === replyEpoch &&
+      !document.hidden && context?.state === 'running';
+    let nextPart = 0;
     try {
       while (signedIn && activeRequest === requestId && Date.now() < deadline) {
         const response = await fetch(`/api/kiosk/commands/${requestId}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});
@@ -191,39 +222,64 @@
         if ([401,403].includes(response.status)) { signedOut('Your session ended. Sign in again.'); return; }
         if (!response.ok) throw Error('The result is unavailable. Check the device or timer before trying again.');
         const result = await response.json();
-        if (!signedIn || activeRequest !== requestId) return;
+        if (!signedIn || activeRequest !== requestId || epoch !== replyEpoch) return;
         $('transcript').textContent = result.text || '—';
+        if (result.reply?.delivery_error) autoReply = false;
+        while (nextPart < result.part_count && canPlay()) {
+          try {
+            const buffer = await loadAudio(path+'?part='+nextPart);
+            if (!canPlay()) break;
+            queueAudio(buffer); nextPart++;
+          } catch { autoReply = false; }
+        }
+        if (!signedIn || epoch !== replyEpoch) return;
         if (['transcribing','working','speaking'].includes(result.status)) {
-          state('processing',result.status==='transcribing'?'Recognizing your speech…':result.status==='speaking'?'Preparing the spoken reply…':'ADAM is working…');
-          await new Promise(resolve=>setTimeout(resolve,500)); continue;
+          const pendingMessage = {transcribing:'Recognizing your speech…', speaking:'Preparing the spoken reply…', working:'ADAM is working…'};
+          state('processing',nextPart ? 'ADAM is speaking…' : pendingMessage[result.status]);
+          await new Promise(resolve=>setTimeout(resolve,result.status==='transcribing'?500:200)); continue;
+        }
+        if(result.status!=='done')disableWake();
+        $('answer').textContent = result.reply?.text || result.reply?.error || 'No reply was returned.';
+        if (result.audio_ready) {
+          replyUrl = path;
+          if (!nextPart && canPlay()) {
+            try {
+              const decoded = await loadAudio(path);
+              if (!signedIn || replyEpoch !== epoch) return;
+              audioBuffer = decoded;
+              if (canPlay()) queueAudio(audioBuffer);
+            } catch { autoReply = false; }
+          }
+          if (!signedIn || replyEpoch !== epoch) return;
+          $('play').hidden = false;
         }
         sessionStorage.removeItem('adam-kiosk-pending'); activeRequest = null;
-        if(result.status!=='done')disableWake();
-        $('answer').textContent = result.reply?.text || 'No reply was returned.';
-        const replyEpoch = epoch;
-        if (result.audio_ready) {
-          try {
-            const raw = await (await api(`/api/kiosk/commands/${requestId}/audio`)).arrayBuffer();
-            if (!signedIn || replyEpoch !== epoch) return;
-            if (!context || context.state === 'closed') context = createContext();
-            const decoded = await context.decodeAudioData(raw);
-            if (!signedIn || replyEpoch !== epoch) return;
-            audioBuffer = decoded; $('play').hidden = false;
-            if (!document.hidden && context.state === 'running') playReply();
-          } catch { result.reply.delivery_error = 'Read the answer below. Reply audio could not be loaded.'; }
-        }
-        if (signedIn && replyEpoch === epoch) state('ready',result.reply?.delivery_error || (result.status==='done'?'Ready for your next command.':'Check the result before trying again.'));
+        let message = result.status === 'done' ? 'Ready for your next command.' : 'Check the result before trying again.';
+        if (replyUrl && !autoReply) message = 'Tap Play reply to hear the answer.';
+        state('ready',result.reply?.delivery_error || message);
         return;
       }
       if (signedIn) throw Error('The reply is taking too long. Check the device or timer before trying again.');
     } catch (error) {
-      if (signedIn) { disableWake(); sessionStorage.removeItem('adam-kiosk-pending'); activeRequest = null; state('ready',error.name==='TimeoutError' || error instanceof TypeError ? 'Connection lost. Check the device or timer before sending another command.' : error.message); }
+      if (signedIn && epoch === replyEpoch) { stopReply(); disableWake(); sessionStorage.removeItem('adam-kiosk-pending'); activeRequest = null; state('ready',error.name==='TimeoutError' || error instanceof TypeError ? 'Connection lost. Check the device or timer before sending another command.' : error.message); }
     } finally { polling = false; }
   }
-  function playReply() {
-    if (!audioBuffer || !signedIn || ['recording','preparing','finishing'].includes(mode)) return;
-    screen.wake();pauseWake();stopReply(); playback = context.createBufferSource(); playback.buffer = audioBuffer; playback.connect(context.destination);
-    playback.onended = () => { playback = null; screen.activity();rearmWake(); }; playback.start();
+  async function playReply() {
+    if (!replyUrl || !signedIn || mode !== 'ready') return;
+    screen.wake(); pauseWake(); stopReply();
+    const generation = playbackGeneration;
+    loadingReplay = true;
+    try {
+      if (!context || context.state === 'closed') context = createContext();
+      await context.resume();
+      const buffer = audioBuffer || await loadAudio(replyUrl);
+      if (generation !== playbackGeneration || !signedIn || document.hidden) return;
+      audioBuffer = buffer; queueAudio(buffer);
+    } catch {
+      if (generation === playbackGeneration) $('status').textContent='Audio could not play. Tap Play reply again.';
+    } finally {
+      if (generation === playbackGeneration) { loadingReplay = false; rearmWake(); }
+    }
   }
   async function keepAwake() {
     if (!wantAwake || document.hidden || !signedIn) return;
@@ -246,11 +302,11 @@
       if (!capable) { $('requirements').hidden=false; $('requirements').textContent='Microphone access needs a trusted HTTPS address and a browser with AudioWorklet support. Open the HTTPS kiosk address in Safari after trusting the ADAM certificate.'; }
       if (config.certificate_available) { $('httpsSetup').hidden=false; $('httpsLink').href=config.https_url; }
       state('ready',capable?'Tap below, then speak.':'The map is available. Voice needs HTTPS setup.');
-      activeRequest=sessionStorage.getItem('adam-kiosk-pending'); if(activeRequest) poll(activeRequest);
+      activeRequest=sessionStorage.getItem('adam-kiosk-pending'); if(activeRequest) { state('processing','Checking your last command…'); poll(activeRequest); }
     } catch { $('accessMessage').textContent='ADAM is unavailable. Check the connection and reload.'; }
   }
   $('talk').onclick=start; $('cancel').onclick=()=>cancel(); $('wake').onclick=toggleWake;
-  $('play').onclick=async()=>{ try { await context.resume(); playReply(); } catch { $('status').textContent='Audio could not play. Tap Play reply again.'; } };
+  $('play').onclick=playReply;
   $('keepAwake').onclick=()=>{wantAwake=true;keepAwake();};
   $('signOut').onclick=async()=>{disableWake();epoch++;stopMic();stopReply();try{await api('/api/auth/logout',{method:'POST'});}finally{signedOut('Signed out of voice kiosk.');}};
   document.addEventListener('visibilitychange',()=>{
@@ -258,7 +314,7 @@
     else { keepAwake(); if (signedIn) checkSession(); }
   });
   window.addEventListener('pagehide',()=>{screen.stop();disableWake();epoch++;stopMic();stopReply();context?.close().catch(()=>{});});
-  window.addEventListener('offline',()=>{disableWake();if (['recording','preparing','finishing'].includes(mode)) cancel('Connection lost. Recording cancelled.');else state(mode,'Connection lost. Check the result before trying again.');});
+  window.addEventListener('offline',()=>{stopReply();disableWake();if (['recording','preparing','finishing'].includes(mode)) cancel('Connection lost. Recording cancelled.');else state(mode,'Connection lost. Check the result before trying again.');});
   window.addEventListener('online',()=>{if(signedIn&&!busy())state('ready','Connection restored. Tap to speak.');});
   async function checkSession() { try { const auth=await(await api('/api/auth/status')).json(); if(!auth.authenticated || auth.user?.role!=='admin' || auth.user?.wall_display || auth.user?.must_change_password)signedOut('Your session ended. Sign in again.'); } catch { if(wantWake)disableWake('Connection lost. Enable Hey Adam after reconnecting.'); } }
   document.addEventListener('adam-kiosk-camera-auth',()=>signedOut('Your camera session ended. Sign in again.'));

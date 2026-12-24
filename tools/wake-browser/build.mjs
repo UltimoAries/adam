@@ -1,14 +1,21 @@
 // npm ci --ignore-scripts; npm run build. All runtime files are self-hosted.
 import {build} from 'esbuild';
-import {readFile, writeFile, mkdir, copyFile, readdir} from 'node:fs/promises';
+import {readFile, writeFile, copyFile, readdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here,'../..'), out = path.join(root,'headend/web/dist/wake');
-await mkdir(out,{recursive:true});
+// Kiosk deployments can trial a different checkpoint than the speakers.
+const manifest=JSON.parse(await readFile(path.join(out,'model.json'),'utf8'));
+const digest=createHash('sha256').update(await readFile(path.join(out,'hey-adam.tflite'))).digest('hex');
+if (manifest.model!=='hey-adam.tflite' || manifest.sha256!==digest || !manifest.model_id)
+  throw Error('Kiosk wake manifest does not match the browser model');
+if (manifest.micro.probability_cutoff!==.97 || manifest.micro.sliding_window_size!==5 || manifest.micro.feature_step_size!==10)
+  throw Error('Kiosk wake settings do not match the streaming worker');
 const tflite = path.join(here,'node_modules/@tensorflow/tfjs-tflite');
 await build({entryPoints:[path.join(here,'worker.js')],bundle:true,format:'iife',platform:'browser',target:'safari15',minify:true,
+  define:{__KIOSK_MODEL_SHA256__:JSON.stringify(digest)},
   outfile:path.join(out,'worker.js'),legalComments:'linked',plugins:[{name:'local-tflite',setup(b){
     b.onResolve({filter:/^@tensorflow\/tfjs-tflite$/},()=>({path:path.join(tflite,'dist/tf-tflite.fesm.js')}));
     b.onLoad({filter:/tf-tflite\.fesm\.js$/},async({path:p})=>{
@@ -22,10 +29,6 @@ await build({entryPoints:[path.join(here,'worker.js')],bundle:true,format:'iife'
 for(const name of await readdir(path.join(tflite,'wasm'))) {
   if (/^tflite_web_api_cc(?:_simd)?\.(js|wasm)$/.test(name)) await copyFile(path.join(tflite,'wasm',name),path.join(out,name));
 }
-await copyFile(path.join(root,'firmware/main/wake_model.tflite'),path.join(out,'hey-adam.tflite'));
-const manifest=JSON.parse(await readFile(path.join(root,'firmware/main/wake_model.json'),'utf8'));
-manifest.model='hey-adam.tflite';
-await writeFile(path.join(out,'model.json'),JSON.stringify(manifest,null,2)+'\n');
 const notices = [await readFile(path.join(root,'THIRD_PARTY_NOTICES.md'),'utf8')];
 for(const name of ['uww.js/LICENSE','uww.js/NOTICE']) notices.push(await readFile(path.join(here,'node_modules',name),'utf8'));
 notices.push(await readFile(path.join(root,'vendor/wake/micro_speech_features/LICENSE'),'utf8'));

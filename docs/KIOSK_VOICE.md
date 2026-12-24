@@ -2,8 +2,10 @@
 
 `/kiosk` combines the current saved map with tap-to-talk, optional local **Hey
 Adam** detection, and Piper replies played in the browser. Compact voice controls
-sit above the map. Wake mode uses the exact ESP32 model
-`hey_adam-20261030-c60f0456`, with its 0.97 threshold and five-inference average.
+sit above the map. The kiosk is trialing `hey-adam-cadence-128-2212dfcc`.
+It keeps the ESP32's 0.97 threshold and five-inference average. The speaker
+model is independent. Reload Safari and tap **Enable Hey Adam** after a model
+change. All browsers using this kiosk share its wake model.
 
 ## Use
 
@@ -157,6 +159,13 @@ References: [browser microphone requirements](https://developer.mozilla.org/en-U
 
 ## Command isolation and failure behavior
 
+The kiosk requests early playback with `X-Kiosk-Early-Audio: 1`. For a conversational
+reply using local Piper, the command status reports `part_count` as complete sentences
+become available. Each zero-based `/audio?part=N` returns a session-scoped mono WAV.
+Safari queues these in order. Hey Adam can listen again 1.2 seconds after the reply
+finishes and the last queued audio ends. Timers and device commands use a single WAV.
+After a reload or audio interruption, tap **Play reply** to hear the completed answer.
+
 - `/api/kiosk/commands/{request_id}` accepts only authenticated, bounded PCM WAV
   uploads. IDs are persisted before recognition. Repeating an ID returns the
   existing result; different audio or context with that ID is rejected.
@@ -216,7 +225,9 @@ No private recordings belong in source control.
 ## Runtime build and attribution
 
 `tools/wake-browser/worker.js` is the maintained source for the bundled
-`headend/web/dist/wake/worker.js`. Rebuild with:
+`headend/web/dist/wake/worker.js`. The kiosk's `hey-adam.tflite` and `model.json`
+in that same output directory are inputs. Restore or change them as a pair,
+then rebuild with:
 
 ```powershell
 npm ci --ignore-scripts --prefix tools/wake-browser

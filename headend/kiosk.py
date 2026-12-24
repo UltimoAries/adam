@@ -7,6 +7,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+from pathlib import Path
 import plistlib
 import re
 import ssl
@@ -22,8 +23,36 @@ from fastapi.responses import Response
 from .clips import parse_wav, wav_bytes
 from .session import Trigger
 from .kiosk_cameras import KioskCameras
+from .reply_stream import SentenceStream
 
 MAX_AUDIO = 480044  # 15 seconds, 16 kHz, mono PCM WAV
+
+
+class KioskReplyStream(SentenceStream):
+    buffered = True
+
+    def __init__(self, kiosk, entry, synthesize, valid):
+        super().__init__(entry, synthesize, kiosk.fleet.playback_pcm, valid)
+        self.kiosk = kiosk
+
+    @property
+    def published(self):
+        return bool(self.entry['audio_parts'])
+
+    def publish(self, pcm, text, final):
+        with self.kiosk.lock:
+            self._check()
+            if pcm:
+                self.entry['audio_parts'].append(pcm)
+            self.entry['audio_ready'] = final
+
+    def finish(self, result):
+        try:
+            return super().finish(result)
+        except Exception:
+            # Preserve the readable answer. The kiosk can use whole-reply
+            # synthesis only if no sentence was offered to the browser.
+            return result
 
 
 class KioskCommands:
@@ -66,8 +95,13 @@ class KioskCommands:
 
     def settings(self, request: Request):
         self.identity(request)
-        return dict(mode='tap-and-wake', max_seconds=15, wake_word=True,
-                    wake_model='hey_adam-20261030-c60f0456',
+        manifest = Path(__file__).parent/'web/dist/wake/model.json'
+        try:
+            model_id = json.loads(manifest.read_bytes())['model_id']
+        except (OSError, ValueError, KeyError, TypeError):
+            model_id = None
+        return dict(mode='tap-and-wake', max_seconds=15, wake_word=bool(model_id),
+                    wake_model=model_id or 'unavailable',
                     certificate_available=(self.fleet.state.directory/'kiosk-ca.crt').is_file(),
                     https_url=f'https://{urlsplit(self.fleet.url).hostname}:8443/kiosk',
                     speakers=[dict(id=u['id'], name=u['name'], online=u['online']) for u in self.fleet.state.units()])
@@ -122,7 +156,10 @@ class KioskCommands:
 
     @staticmethod
     def snapshot(entry):
-        return {key: entry[key] for key in ('id', 'status', 'text', 'reply', 'audio_ready')}
+        result = {key: entry[key] for key in ('id', 'status', 'text', 'reply', 'audio_ready')}
+        if 'audio_parts' in entry:
+            result['part_count'] = len(entry['audio_parts'])
+        return result
 
     def recent_sessions(self):
         """Text-only administrator history; never expose session ownership or audio."""
@@ -149,17 +186,27 @@ class KioskCommands:
             if entry:
                 return self.snapshot(entry)
         if row['result']:
-            return dict(json.loads(row['result']), audio_ready=False)
+            return dict(json.loads(row['result']), audio_ready=False, part_count=0)
         return dict(id=request_id, status='unknown', text='', audio_ready=False, reply=dict(
             status='unknown', text='ADAM restarted before saving the result. Check the device or timer; this command will not be repeated.'))
 
     def get(self, request_id: str, request: Request):
         return self.result(request_id, self.identity(request))
 
-    def audio(self, request_id: str, request: Request):
+    def audio(self, request_id: str, request: Request, part: int | None = None):
         self.lookup(request_id, self.identity(request))
         with self.lock:
-            raw = (self.entries.get(request_id) or {}).get('audio')
+            entry = self.entries.get(request_id) or {}
+            parts = entry.get('audio_parts', ())
+            if part is not None:
+                if not 0 <= part < len(parts):
+                    raise HTTPException(404, 'Reply part unavailable.')
+                pcm = parts[part]
+            elif parts and entry['audio_ready']:
+                pcm = b''.join(parts)
+            else:
+                pcm = None
+            raw = wav_bytes(16000, np.frombuffer(pcm, dtype='<i2')) if pcm else entry.get('audio')
         if not raw:
             raise HTTPException(404, 'Reply audio is no longer available. The text result is still available.')
         return Response(raw, media_type='audio/wav', headers={'Cache-Control': 'no-store'})
@@ -219,6 +266,8 @@ class KioskCommands:
                          unit_id=unit_id, trigger='text', speak_reply=False, started=time.time(),
                          context_key=f'kiosk:{owner}:{context}:{unit_id or "none"}',
                          reply=dict(status='working', text=''), audio_ready=False)
+            if request.headers.get('x-kiosk-early-audio') == '1':
+                entry['audio_parts'] = []
             self.entries[request_id] = entry
             try:
                 # TOUCH means STT only. This explicit command callback owns dispatch.
@@ -234,6 +283,12 @@ class KioskCommands:
             with self.fleet.state.db() as db:
                 db.execute('UPDATE kiosk_commands SET result=? WHERE id=?',
                            (json.dumps(self.snapshot(entry)), entry['id']))
+
+    def start_reply(self, entry, valid):
+        synthesize = self.fleet.queries.sentence_synthesizer(self.fleet.queries.settings().voice_id)
+        if synthesize:
+            return KioskReplyStream(self, entry, synthesize,
+                lambda: valid() and not self.stopping.is_set() and entry['status'] == 'working')
 
     def process(self, entry, job, token):
         if job['status'] != 'done' or not job.get('text', '').strip():
@@ -257,7 +312,10 @@ class KioskCommands:
         except Exception:
             self.finish(entry, 'unknown', dict(status='unknown', text='The command result is unavailable. Check the device or timer before trying again. The command was not repeated.'))
             return
-        if reply.get('text'):
+        if entry.get('audio_parts'):
+            if not entry['audio_ready']:
+                reply['delivery_error'] = 'The spoken reply was interrupted.'
+        elif reply.get('text'):
             with self.lock:
                 entry['status'] = 'speaking'
             try:

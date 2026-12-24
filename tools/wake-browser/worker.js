@@ -1,8 +1,8 @@
-// Browser-local inference with the firmware's exact model and integer scaling.
+// Browser-local inference with kiosk weights and the firmware's integer scaling.
 import {MicroFrontend} from 'uww.js';
 import {loadTFLiteModel, setWasmPath} from '@tensorflow/tfjs-tflite';
 
-const HASH = 'c60f04560e1dadad6ef907552c5a7b2af34171faadd79016c50319f51058d902';
+const HASH = __KIOSK_MODEL_SHA256__;
 let frontend, model, modelBytes, input, output, stride = 0, history = [], ready = false;
 async function initializeModel() {
   ready = false;

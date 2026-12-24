@@ -1,4 +1,5 @@
 """Voice command authorization, replay protection and spoken replies."""
+import hashlib
 import threading
 import json
 import plistlib
@@ -47,12 +48,14 @@ class KioskTests(unittest.TestCase):
 
     def test_command_reply_and_duplicate_after_eviction(self):
         fleet = self.configure()
-        key, response = self.send()
+        key, response = self.send(**{'X-Kiosk-Early-Audio':'1'})
         self.assertEqual(response.status_code, 202, response.text)
         result = self.finished(key)
         self.assertEqual(result['status'], 'done', result)
         self.assertEqual(len(self.remote.actions()), 1)
         self.assertTrue(result['audio_ready'], result)
+        self.assertEqual(result['part_count'], 0)
+        self.assertEqual(self.client.get(f'/api/kiosk/commands/{key}/audio?part=0').status_code, 404)
         audio = self.client.get(f'/api/kiosk/commands/{key}/audio')
         self.assertEqual(audio.status_code, 200)
         self.assertEqual(parse_wav(audio.content)[0], 16000)
@@ -172,6 +175,16 @@ class KioskTests(unittest.TestCase):
         self.assertFalse(result['audio_ready'])
         self.assertIn('delivery_error',result['reply'])
         self.send(key); self.assertEqual(len(self.remote.actions()),1)
+
+    def test_kiosk_reports_the_model_pinned_in_the_browser_worker(self):
+        config = self.client.get('/api/kiosk').json()
+        manifest = self.client.get('/assets/wake/model.json').json()
+        model = self.client.get('/assets/wake/hey-adam.tflite').content
+        worker = self.client.get('/assets/wake/worker.js').content
+        self.assertTrue(config['wake_word'])
+        self.assertEqual(config['wake_model'], manifest['model_id'])
+        self.assertEqual(hashlib.sha256(model).hexdigest(), manifest['sha256'])
+        self.assertIn(manifest['sha256'].encode(), worker)
 
     def test_certificate_download_never_serves_a_private_key(self):
         path = self.app.state.auth.directory/'kiosk-ca.crt'

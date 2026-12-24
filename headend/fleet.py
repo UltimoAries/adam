@@ -24,6 +24,7 @@ from .training_archive import InteractionArchive
 from .training_api import add_training_routes
 from .conversation import ConversationService, add_conversation_routes
 from .recording_work import RecordingWork
+from .acoustics import AcousticTests, levels as acoustic_levels
 from .latency import mark
 from .intercom import Intercom, add_intercom_routes
 from .text_commands import TextCommands
@@ -73,7 +74,7 @@ class Fleet:
         self.intercom = Intercom(state, self.queries.deliver)
         self.timers = TimerService(state, self.queries.deliver)
         self.home_assistant = HomeAssistantService(state, self.queries.deliver)
-        self.conversation = ConversationService(state, self.queries.deliver)
+        self.conversation = ConversationService(state, self.queries.deliver, start_reply=self.start_conversation_reply)
         self.panel = PanelService(self.queries, enabled=panel_updates)
         self.archive = InteractionArchive(state.directory/'training_archive')
         self.recordings = RecordingWork(self.archive, self.store, self.jobs)
@@ -83,6 +84,7 @@ class Fleet:
         self.commands = {}
         self.login_attempts = {}
         self.router = APIRouter()
+        self.acoustics = AcousticTests(self)
         self.routes()
         self.pairing = add_pairing_routes(self.router, state, self.url)
         self.text_commands = TextCommands(self)
@@ -103,7 +105,7 @@ class Fleet:
     def transcription_done(self, entry, job):
         mark(entry, 'transcribed')
         entry.setdefault('timings_ms', {}).update({k: job[k] for k in ('queue_ms', 'inference_ms') if k in job})
-        if job['status'] != 'done' or entry['trigger'] not in ('wake', 'followup'):
+        if entry.get('acoustic_test') or job['status'] != 'done' or entry['trigger'] not in ('wake', 'followup'):
             return
         if entry['trigger'] == 'followup' and entry.get('endpoint_reason') == 'limit':
             entry['end_conversation'] = True
@@ -186,6 +188,11 @@ class Fleet:
         if peak < 2:
             raise ValueError('That recording contains no audible message')
         return np.rint(values*min(8,12000/peak)).astype('<i2').tobytes()
+
+    def start_conversation_reply(self, entry, valid):
+        if 'audio_parts' in entry:
+            return self.kiosk.start_reply(entry, valid)
+        return self.queries.start_reply(entry, valid)
 
     def routes(self):
         router = self.router
@@ -298,7 +305,7 @@ class Fleet:
         async def listen(unit_id: str):
             if not any(u['id']==unit_id and u['online'] for u in self.state.units()):
                 raise HTTPException(409,'Device is offline')
-            if unit_id in self.active or self.intercom.current(unit_id):
+            if unit_id in self.active or self.intercom.current(unit_id) or self.acoustics.reserved(unit_id):
                 raise HTTPException(409,'Device is already listening')
             self.commands[unit_id] = dict(type='listen',expires=time.time()+15)
             return {'requested':True}
@@ -324,9 +331,9 @@ class Fleet:
             return {'cancelled':True}
 
         @router.get('/api/units/{unit_id}/poll')
-        async def poll(request: Request,unit_id: str,firmware: str='',wake_model: str='unavailable',busy: bool=False,dismissed: str='',intercom: bool=False,followup: bool=False,followup_version: int=1):
+        async def poll(request: Request,unit_id: str,firmware: str='',wake_model: str='unavailable',busy: bool=False,dismissed: str='',intercom: bool=False,followup: bool=False,followup_version: int=1,buffered: bool=False):
             self.require_unit(request,unit_id)
-            self.state.heartbeat(unit_id,firmware,wake_model)
+            self.state.heartbeat(unit_id,firmware,wake_model,buffered)
             self.intercom.heartbeat(unit_id, intercom, busy)
             with self.state.db() as db:
                 unit_name = db.execute('SELECT name FROM units WHERE id=?', (unit_id,)).fetchone()['name']
@@ -334,14 +341,23 @@ class Fleet:
             panel['llm_provider'] = self.conversation.panel_provider()
             panel['timers'] = self.timers.reconcile_poll(unit_id, dismissed)
             if busy:
+                self.acoustics.poll(unit_id, True, wake_model)
                 return dict(type='idle', panel=panel)
             call = self.intercom.offer(unit_id)
             if call:
+                self.acoustics.poll(unit_id, True, wake_model)
                 return dict(call, panel=panel)
+            if self.acoustics.poll(unit_id, False, wake_model):
+                return dict(type='listen', panel=panel)
+            if self.acoustics.reserved(unit_id):
+                return dict(type='idle', panel=panel)
             command = self.commands.pop(unit_id,None)
             if command and command['expires']>time.time():
+                self.acoustics.busy(unit_id)
                 return dict(command, panel=panel)
-            offer = self.state.offer(unit_id) or {'type':'idle'}
+            offer = self.state.offer(unit_id, buffered) or {'type':'idle'}
+            if offer['type'] == 'page':
+                self.acoustics.busy(unit_id)
             if followup and offer['type'] == 'page' and self.conversation.options.followup_listening:
                 entry = next((e for e in list(self.sessions.values()) if e['unit_id'] == unit_id
                     and e.get('reply', {}).get('page_id') == offer['id']), None)
@@ -355,6 +371,18 @@ class Fleet:
         async def page_audio(request: Request,unit_id: str,page_id: str):
             self.require_unit(request,unit_id)
             return Response(self.state.page_audio(unit_id,page_id),media_type='application/octet-stream')
+
+        @router.get('/api/units/{unit_id}/pages/{page_id}/parts/{offset}')
+        async def reply_part(request: Request, unit_id: str, page_id: str, offset: int):
+            self.require_unit(request,unit_id)
+            # One flag byte followed by s16le audio. Empty, non-final parts are
+            # bounded long-poll heartbeats while the next sentence is generated.
+            for attempt in range(13):
+                final, pcm = self.state.reply_part(unit_id, page_id, offset)
+                if final or pcm or attempt == 12:
+                    return Response(bytes([final])+pcm, media_type='application/octet-stream',
+                                    headers={'Cache-Control':'no-store'})
+                await asyncio.sleep(.06)
 
         @router.post('/api/units/{unit_id}/pages/{page_id}/ack')
         async def ack(request: Request,unit_id: str,page_id: str,options: PageAck):
@@ -405,6 +433,7 @@ class Fleet:
                 status='listening',received=0,expected=frames*640,started=time.time(),text='',preroll_ms=preroll_ms,
                 endpoint_mode=mode, **followup_info)
             self.sessions[session_id] = entry
+            self.acoustics.accept(entry)
             if len(self.sessions)>100:
                 del self.sessions[next(k for k,v in self.sessions.items() if v['status']!='listening')]
             buffered = bytearray()
@@ -441,6 +470,8 @@ class Fleet:
                 entry.update(capture_ms=sequence*20-preroll_ms,upload_ms=round((time.time()-entry['started'])*1000),
                              processing_started_monotonic=time.monotonic(), timings_ms={})
                 utterance = session.finish()
+                if entry.get('acoustic_test') and (session.trigger == Trigger.WAKE or 'acoustic_prompt_ms' in entry):
+                    entry['acoustic_levels'] = acoustic_levels(utterance.pcm, preroll_ms, entry.get('acoustic_prompt_ms'))
                 name = 'Wi-Fi ' + datetime.now(timezone.utc).strftime('%H-%M-%S') + '.wav'
                 raw = wav_bytes(16000,np.frombuffer(utterance.pcm,dtype='<i2'))
                 entry.update(recording_status='pending', clip_id=None, archive_id=None, archive_warning='')

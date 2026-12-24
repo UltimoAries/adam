@@ -19,6 +19,8 @@ allocation can move their storage. Terminate and recreate the worker to reset
 streaming state; the upstream generic model API does not expose a reliable reset.
 Threaded WASM is not used (no cross-origin-isolation requirement on the kiosk).
 
-The build copies the unchanged firmware model and its manifest, includes runtime
-licenses, and produces SHA-256 checksums. Preserve the model's noncommercial
-training-data notice when distributing these assets.
+The browser model and manifest in `headend/web/dist/wake` are build inputs.
+To switch checkpoints, replace `hey-adam.tflite` and `model.json` together and
+rebuild. The build checks the model digest and streaming settings, pins the
+digest in the worker, includes licenses, and writes `SHA256.json`. Speaker
+firmware retains its own weights. Preserve the noncommercial training-data notice.

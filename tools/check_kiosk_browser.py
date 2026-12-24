@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import httpx
@@ -24,14 +25,38 @@ def serve(port):
     import uvicorn
     from headend.test_map_lights import MapLightTests
     from headend.stt import Transcript
+    from headend.conversation import ConversationSettings
+    from headend.test_reply_stream import event
     fixture = MapLightTests(); fixture.setUp()
     fixture.place(); fixture.map.clock = time.monotonic
     recordings = []
+    conversation, release = threading.Event(), threading.Event()
     class Recognizer:
         def transcribe(self, utterance):
             recordings.append(len(utterance.pcm))
+            if conversation.is_set():
+                return Transcript(utterance.session_id, 'Tell me about clouds.')
             return Transcript(utterance.session_id, 'turn on Living Room' if len(recordings)==1 else 'Hey Adam, turn off Living Room')
     fixture.app.state.jobs.provider = Recognizer()
+
+    @fixture.app.post('/api/fixture/kiosk/conversation')
+    def hold_tail():
+        fleet = fixture.app.state.fleet
+        class Model(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield event('Clouds contain droplets. Some')
+                await asyncio.to_thread(release.wait, 12)
+                yield event(' bring rain.', True)
+        fleet.conversation.transport = httpx.MockTransport(lambda request: httpx.Response(200, stream=Model()))
+        fleet.conversation.save(ConversationSettings(enabled=True, remote_timeout_seconds=15))
+        fleet.queries.sentence_synthesizer = lambda voice: fleet.speech.synthesize
+        conversation.set()
+        return True
+
+    @fixture.app.post('/api/fixture/kiosk/release')
+    def release_tail():
+        release.set()
+        return True
 
     @fixture.app.get('/api/fixture/kiosk')
     def results():
@@ -114,8 +139,8 @@ async def check(wake_audio=None):
                 assert await js('idleTimers.size===1')
                 # Activity in the iframe replaces the idle deadline.
                 assert await js("(()=>{const before=[...idleTimers.keys()][0];document.querySelector('#map').contentDocument.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));return idleTimers.size===1 && [...idleTimers.keys()][0]!==before})()")
-                await js('expireIdle()');await asyncio.sleep(1.1)
-                assert await js("!document.querySelector('#kioskSleep').hidden && getComputedStyle(document.querySelector('#kioskSleep')).opacity==='1' && document.querySelector('main').inert")
+                await js('expireIdle()')
+                await until("!document.querySelector('#kioskSleep').hidden && getComputedStyle(document.querySelector('#kioskSleep')).opacity==='1' && document.querySelector('main').inert")
                 shot=await cdp('Page.captureScreenshot',{'format':'png'});(artifacts/'ipad-kiosk-dark.png').write_bytes(base64.b64decode(shot['data']))
                 # A touch where a light sits must wake only, including the follow-on click.
                 point=await js("(()=>{const f=document.querySelector('#map'),a=f.getBoundingClientRect(),b=f.contentDocument.querySelector('.light-marker').getBoundingClientRect();return {x:a.x+b.x+b.width/2,y:a.y+b.y+b.height/2}})()")
@@ -183,8 +208,32 @@ async def check(wake_audio=None):
                 await click('#kioskSleep');await asyncio.sleep(.7)
                 assert await js('document.documentElement.scrollWidth<=innerWidth')
                 screenshot=await cdp('Page.captureScreenshot',{'format':'png'}); (artifacts/'ipad-kiosk.png').write_bytes(base64.b64decode(screenshot['data']))
+                if not wake_audio:
+                    assert await js("fetch('/api/fixture/kiosk/conversation',{method:'POST'}).then(r=>r.ok)")
+                    await js("""window.replyStarts=[]; window.replyEnds=[];
+                        const originalStart=AudioBufferSourceNode.prototype.start;
+                        AudioBufferSourceNode.prototype.start=function(...args){
+                            replyStarts.push(performance.now());
+                            this.addEventListener('ended',()=>replyEnds.push(performance.now()));
+                            return originalStart.apply(this,args);
+                        };""")
+                    await click('#wake'); await until("document.querySelector('#connection').textContent.includes('Hey Adam')")
+                    await click('#talk')
+                    await until("replyEnds.length===1")
+                    # Leave a gap longer than the wake cooldown while the model is blocked.
+                    await asyncio.sleep(1.4)
+                    assert await js("replyStarts.length===1 && document.querySelector('#connection').textContent==='Microphone off' && document.querySelector('#answer').textContent==='—'")
+                    await js("fetch('/api/fixture/kiosk/release',{method:'POST'})")
+                    await until("replyEnds.length===2 && !document.querySelector('#play').hidden")
+                    await until("document.querySelector('#connection').textContent.includes('Hey Adam')")
+                    assert await js("performance.now()-replyEnds[1]>=1150 && replyStarts.length===2")
+                    await click('#wake')
+                    await js("document.querySelector('#play').click()")
+                    await until("replyEnds.length===3")
                 # Replay is audio only. Reload cannot repeat an action.
-                await click('#play'); await cdp('Page.reload'); await until("document.querySelector('#talk') && !document.querySelector('#talk').disabled")
+                previous_page = await js("performance.timeOrigin")
+                await click('#play'); await cdp('Page.reload')
+                await until(f"performance.timeOrigin !== {previous_page} && window.idleTimers?.size===1 && document.querySelector('#talk') && !document.querySelector('#talk').disabled")
                 await cdp('Emulation.setDeviceMetricsOverride',dict(width=390,height=844,deviceScaleFactor=1,mobile=True))
                 assert await js('document.documentElement.scrollWidth<=innerWidth')
                 await js('expireIdle()')
@@ -197,7 +246,7 @@ async def check(wake_audio=None):
                 print(json.dumps(dict(capture=True,silence_endpoint=True,spoken_reply=True,cancel=True,permission_denied=True,
                     reload=True,revoked_session=True,ipad_layout=True,mobile=True,wake_enabled=True,wake_command=bool(wake_audio),
                     wake_teardown=True,wake_background=True,auto_darken=True,map_activity=True,touch_wake_only=True,
-                    wake_while_dark=bool(wake_audio),device_actions=2 if wake_audio else 1,javascript_errors=0)))
+                    wake_while_dark=bool(wake_audio),early_conversation=not wake_audio,device_actions=2 if wake_audio else 1,javascript_errors=0)))
         finally:
             if chrome:
                 if os.name=='nt': subprocess.run(['taskkill','/PID',str(chrome.pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=flags)

@@ -1,5 +1,6 @@
 """Small, explicit information handlers. No remote speech, LLM, or device actions."""
-from .command_reply import command_reply
+from .command_reply import command_reply, delivery_entry
+from .reply_stream import ReplyStream
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -474,9 +475,34 @@ class QueryService:
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             return dict(result, status='unavailable', text='The weather source returned incomplete data. Please try again shortly.')
 
+    def start_reply(self, entry, valid, voice_id=None):
+        unit = entry.get('unit_id')
+        if not unit or (entry.get('trigger') == 'text' and not entry.get('speak_reply')):
+            return None
+        synthesize = self.sentence_synthesizer(voice_id)
+        if synthesize:
+            return ReplyStream(self.state, unit, entry, synthesize, self.playback_pcm, valid)
+
+    def sentence_synthesizer(self, voice_id=None):
+        if not voice_id and self.speech is not self.voices:
+            if getattr(self.speech, 'local', None) is not self.voices:
+                return None
+            # Leave a configured remote speech service's request semantics intact.
+            with self.speech.services.lock:
+                if self.speech.services.settings.tts.mode != 'local':
+                    return None
+        # Pin one voice even if the dashboard default changes between sentences.
+        key = voice_id or self.voices.registry.default()
+        return lambda text: self.voices.synthesize(text, key)
+
     def deliver(self, result, unit_id):
         if not result['text']:
             return result
+        entry = delivery_entry.get()
+        if entry and unit_id == entry.get('unit_id') and self.state.can_buffer(unit_id):
+            stream = self.start_reply(entry, lambda: not self.closed, result.get('voice_id'))
+            if stream:
+                return stream.finish(result)
         started=time.monotonic()
         if result.get('voice_id'):
             pcm = self.voices.synthesize(result['text'], result['voice_id'])

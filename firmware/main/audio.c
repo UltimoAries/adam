@@ -21,7 +21,7 @@ enum { RATE=16000, FRAMES=160, DMA_COUNT=6, AMP=15, TABLE_SIZE=1024, STARTUP_MS=
 static const float output_gain=CONFIG_ADAM_BOARD_146?2.5f:1.0f;
 typedef struct {
     unsigned hz,ms,id,clip_frames,channel,pcm_channels;
-    bool chime,message;
+    bool chime,message,buffered;
     const int16_t *pcm;
     float pcm_gain;
 } request_t;
@@ -40,6 +40,8 @@ static bool current_clip,pending_clip;
 static int volume;
 static unsigned generation,played,blocks,underruns,write_errors,worker_stack;
 static unsigned delivered_message;
+static unsigned published_frames;
+static bool published_end;
 static esp_err_t last_error;
 static uint8_t chip_hi,chip_lo;
 static int16_t sine_table[TABLE_SIZE];
@@ -187,10 +189,27 @@ static void audio_task(void *unused)
             if (enable!=amp_on) { amplifier(enable); amp_on=enable; }
             ok=write_block();
         }
-        for (unsigned offset=0;offset<total && ok && !interrupted;offset+=FRAMES) {
+        unsigned stalled=0;
+        for (unsigned offset=0;offset<total && ok && !interrupted;) {
             portENTER_CRITICAL(&lock);
             int level=volume; bool stop=request.id!=generation;
+            unsigned available=published_frames;
+            bool complete=published_end;
             portEXIT_CRITICAL(&lock);
+            if (request.buffered) {
+                if (stop) { interrupted=true; break; }
+                // Never read unpublished PSRAM. Hold the last block until we
+                // know whether to apply the normal end fade or keep going.
+                if (!complete && offset+FRAMES>=available) {
+                    if (++stalled>800) { ok=false; break; }
+                    memset(samples,0,sizeof(samples));
+                    ok=write_block();
+                    continue;
+                }
+                request.clip_frames=available;
+                if (complete) total=available;
+                if (offset>=total) break;
+            }
             bool enable=level>0;
             if (enable!=amp_on) { amplifier(enable); amp_on=enable; }
             unsigned hz=request.chime?(unsigned[]){523,659,784}[(offset/(RATE*4/10))%3]:request.hz;
@@ -213,6 +232,7 @@ static void audio_task(void *unused)
                 samples[i*2]=samples[i*2+1]=(int32_t)value*65536;
             }
             ok=write_block();
+            offset+=FRAMES;
             if (stop) { interrupted=true; break; }
         }
         // Drain through zeroes before muting; shared capture clocks keep running.
@@ -346,15 +366,29 @@ bool audio_play_clip(unsigned channel)
     portEXIT_CRITICAL(&lock);
     return xQueueOverwrite(requests,&request)==pdPASS;
 }
-unsigned audio_play_message(const int16_t *pcm,unsigned count)
+static unsigned submit_message(const int16_t *pcm,unsigned count,bool buffered,bool complete)
 {
     if (!ready || !pcm || !count || count>RATE*15 || mic_recording() || audio_is_playing() || audio_clip_busy()) return 0;
     portENTER_CRITICAL(&lock);
-    request_t request={.ms=(count*1000+RATE-1)/RATE,.id=++generation,.clip_frames=count,
+    published_frames=count; published_end=complete;
+    request_t request={.ms=buffered?15000:(count*1000+RATE-1)/RATE,.id=++generation,.clip_frames=count,.buffered=buffered,
         .pcm=pcm,.pcm_gain=1,.pcm_channels=1,.message=true};
     pending_clip=true;
     portEXIT_CRITICAL(&lock);
     return xQueueOverwrite(requests,&request)==pdPASS?request.id:0;
+}
+unsigned audio_play_message(const int16_t *pcm,unsigned count)
+{ return submit_message(pcm,count,false,true); }
+unsigned audio_play_buffered(const int16_t *pcm,unsigned count,bool complete)
+{ return submit_message(pcm,count,true,complete); }
+bool audio_publish_frames(unsigned id,unsigned count,bool complete)
+{
+    portENTER_CRITICAL(&lock);
+    bool valid=id && id==generation && (current_clip||pending_clip) && !published_end &&
+               count>=published_frames && count<=RATE*15;
+    if (valid) { published_frames=count; published_end=complete; }
+    portEXIT_CRITICAL(&lock);
+    return valid;
 }
 bool audio_message_delivered(unsigned id)
 { portENTER_CRITICAL(&lock); bool value=id && delivered_message==id; portEXIT_CRITICAL(&lock); return value; }

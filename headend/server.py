@@ -230,7 +230,7 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
             if parsed.scheme not in ('http', 'https') or parsed.netloc != request.headers.get('host'):
                 return JSONResponse({'detail': 'Open the test UI from this local server.'}, status_code=403)
         path = request.url.path
-        unit_route = re.fullmatch(r'/api/units/[a-f0-9]{16}/(?:poll|audio|pages/[a-f0-9]{32}/(?:audio|ack))',path)
+        unit_route = re.fullmatch(r'/api/units/[a-f0-9]{16}/(?:poll|audio|pages/[a-f0-9]{32}/(?:audio|ack|parts/[0-9]{1,6}))',path)
         worker_route = path == '/api/camera-worker/config' or re.fullmatch(r'/api/camera-worker/[a-f0-9]{16}/(?:observation|preview)', path)
         pairing_route = path == '/api/pairing/claim' and request.method == 'POST'
         public = path in ('/api/health', '/api/auth/status', '/api/auth/setup', '/api/auth/login', '/api/auth/logout') or unit_route or worker_route or pairing_route
@@ -251,7 +251,7 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
                     return JSONResponse({'detail': 'This wall display can only access the map.'}, status_code=403)
             if user['role'] != 'admin' and not own_account and not family_read and not (user['role'] == 'controller' and family_control):
                 return JSONResponse({'detail': 'Your account does not have permission for this action.'}, status_code=403)
-        pages = ('/', '/map', '/kiosk', '/devices', '/account', '/users', '/bench', '/voices', '/queries', '/home-assistant', '/training', '/models', '/cameras')
+        pages = ('/', '/map', '/kiosk', '/devices', '/account', '/users', '/bench', '/acoustics', '/voices', '/queries', '/home-assistant', '/training', '/models', '/cameras')
         if user and path in pages:
             if user.get('wall_display') and path != '/map':
                 return RedirectResponse('/map?wall=1', status_code=303)
@@ -293,6 +293,7 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
         return dict(status='ok', local_only=all(p['mode']=='local' for p in routing.values()) and not conversation['enabled'], model='base.en', model_state=jobs.model_state,
                     usb_port=bridge.port, transcription_mode='after_clip', active_job=jobs.active,
                     version='0.6',network='lan' if lan_ip else 'loopback',voice_engine='piper-onnx',
+                    reply_stream=1,
                     weather_provider='open-meteo',speech_local=routing['tts']['mode']=='local',home_assistant_adapter='inventory-v1',
                     model_routing={k:dict(mode=v['mode'],last_provider=v['last_provider']) for k,v in routing.items()},
                     conversation={k:conversation[k] for k in ('enabled','last_provider','remote_model','local_model')})
@@ -392,6 +393,10 @@ def create_app(data_directory=None, provider_factory=None, device=None, testing=
     @app.get('/bench')
     def bench():
         return FileResponse(ROOT/'web'/'dist'/'bench.html')
+
+    @app.get('/acoustics')
+    def acoustics():
+        return FileResponse(ROOT/'web'/'dist'/'acoustics.html')
 
     @app.get('/map')
     def floor_plan():
