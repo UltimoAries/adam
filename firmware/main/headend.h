@@ -36,6 +36,8 @@ bool headend_selftest(void);
 bool headend_listening(void);
 bool headend_followup_waiting(void);
 bool headend_busy(void);
+bool headend_reserve_update(void);
+void headend_release_update(void);
 const char *headend_state(void);
 void headend_status(void);
 void headend_panel(headend_panel_t *out);

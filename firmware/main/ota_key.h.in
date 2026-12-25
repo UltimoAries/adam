@@ -1,0 +1,2 @@
+#pragma once
+#define ADAM_PUBLIC_KEY { @ota_bytes@ }

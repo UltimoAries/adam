@@ -30,7 +30,7 @@ static portMUX_TYPE guard=portMUX_INITIALIZER_UNLOCKED;
 static voice_block_t *storage;
 static voice_buffer_t buffer;
 static TaskHandle_t worker;
-static bool configured,requested,cancelled,paging,uploading;
+static bool configured,requested,cancelled,paging,uploading,updating;
 typedef struct { char url[101],code[9],nonce[33]; } pair_request_t;
 static pair_request_t pair_request;
 static bool pair_pending,pair_running;
@@ -255,7 +255,27 @@ bool headend_followup_waiting(void)
 bool headend_listening(void)
 { portENTER_CRITICAL(&guard); bool value=buffer.capturing || followup_gate.remaining; portEXIT_CRITICAL(&guard); return value; }
 bool headend_busy(void)
-{ portENTER_CRITICAL(&guard); bool value=requested || uploading || buffer.session || paging || followup_gate.remaining || pair_pending || pair_running; portEXIT_CRITICAL(&guard); return value || intercom_active(); }
+{ portENTER_CRITICAL(&guard); bool value=requested || uploading || buffer.session || paging || followup_gate.remaining || pair_pending || pair_running || updating; portEXIT_CRITICAL(&guard); return value || intercom_active(); }
+
+// Reserve the same gate as paging, including against a poll already in flight.
+bool headend_reserve_update(void)
+{
+    if (!worker || !wifi_ready() || mic_recording() || audio_is_playing() ||
+        audio_clip_busy() || intercom_active() || barge_active()) return false;
+    int64_t now=esp_timer_get_time();
+    portENTER_CRITICAL(&guard);
+    bool ok=configured && !requested && !uploading && !buffer.session && !paging &&
+        !pair_pending && !pair_running && !updating && !followup_gate.remaining &&
+        !panel_data.timer_count && panel_data.clock_ready && now-panel_data.synced_us<6000000;
+    if (ok) updating=true;
+    portEXIT_CRITICAL(&guard);
+    return ok;
+}
+void headend_release_update(void)
+{
+    portENTER_CRITICAL(&guard); updating=false; portEXIT_CRITICAL(&guard);
+    if (worker) xTaskNotifyGive(worker);
+}
 const char *headend_state(void)
 {
     if (headend_followup_waiting()) return "FOLLOWUP";
@@ -271,7 +291,7 @@ static bool start_capture(const char *model,bool followup)
     if (!storage || !worker || !wifi_ready() || mic_recording() || audio_is_playing() || audio_clip_busy()) return false;
     if (model && !safe_id(model,96,false)) return false;
     portENTER_CRITICAL(&guard);
-    bool ok=configured && !requested && !uploading && !buffer.session && !paging && !pair_pending && !pair_running && last_contact>0 && esp_timer_get_time()-last_contact<10000000;
+    bool ok=configured && !updating && !requested && !uploading && !buffer.session && !paging && !pair_pending && !pair_running && last_contact>0 && esp_timer_get_time()-last_contact<10000000;
     if (followup) ok=ok && followup_gate.remaining;
     if (ok) ok=followup?voice_buffer_begin_followup(&buffer):model?voice_buffer_begin_auto(&buffer):voice_buffer_begin(&buffer);
     if (ok) {
@@ -576,7 +596,7 @@ bool headend_pair(const char *ip,const char *code)
     for (unsigned i=0;i<sizeof(random);++i) snprintf(nonce+i*2,3,"%02x",random[i]);
     portENTER_CRITICAL(&guard);
     bool idle=!pair_pending && !pair_running;
-    bool ok=available && idle && !requested && !uploading && !buffer.session && !paging && !followup_gate.remaining;
+    bool ok=available && idle && !updating && !requested && !uploading && !buffer.session && !paging && !followup_gate.remaining;
     if (ok) {
         if (strcmp(pair_request.url,url) || strcmp(pair_request.code,code)) {
             snprintf(pair_request.url,sizeof(pair_request.url),"%s",url);
@@ -658,7 +678,7 @@ static void task(void *unused)
                     const cJSON *id=cJSON_GetObjectItemCaseSensitive(root,"id"),*peer=cJSON_GetObjectItemCaseSensitive(root,"peer_name");
                     if (cJSON_IsString(id) && cJSON_IsString(peer)) {
                         portENTER_CRITICAL(&guard);
-                        bool reserve=!requested && !uploading && !buffer.session && !paging && !pair_pending && !pair_running;
+                        bool reserve=!updating && !requested && !uploading && !buffer.session && !paging && !pair_pending && !pair_running;
                         if (reserve) paging=true;
                         portEXIT_CRITICAL(&guard);
                         if (reserve) {
@@ -671,7 +691,7 @@ static void task(void *unused)
                     const cJSON *id=cJSON_GetObjectItemCaseSensitive(root,"id"),*bytes=cJSON_GetObjectItemCaseSensitive(root,"bytes");
                     if (cJSON_IsString(id) && cJSON_IsNumber(bytes) && bytes->valuedouble>0 && bytes->valuedouble<=480000) {
                         portENTER_CRITICAL(&guard);
-                        bool reserve=!requested && !uploading && !buffer.session && !pair_pending && !pair_running;
+                        bool reserve=!updating && !requested && !uploading && !buffer.session && !pair_pending && !pair_running;
                         if (reserve) { followup_gate.remaining=0;paging=true;cancelled=false;state=PAGING; }
                         portEXIT_CRITICAL(&guard);
                         // A wake can arrive while the poll is in flight. Its

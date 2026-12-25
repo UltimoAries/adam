@@ -1,4 +1,9 @@
 #include "preferences.h"
+#include "board.h"
+#if !CONFIG_ADAM_BOARD_146
+#include "alignment.h"
+static int saved_alignment;
+#endif
 #include "audio.h"
 #include <string.h>
 #include <stdio.h>
@@ -76,12 +81,28 @@ void preferences_init(void)
     uint8_t value;
     if (nvs_get_u8(storage,"volume",&value)==ESP_OK && value<=100) volume=value;
     if (nvs_get_u8(storage,"brightness",&value)==ESP_OK && value>=10 && value<=100) brightness=value;
+#if !CONFIG_ADAM_BOARD_146
+    int8_t degrees;
+    if (nvs_get_i8(storage,"alignment",&degrees)==ESP_OK && alignment_set(degrees))
+        saved_alignment=degrees;
+#endif
     size_t size=sizeof(ssid); nvs_get_str(storage,"ssid",ssid,&size);
     size=sizeof(password); nvs_get_str(storage,"password",password,&size);
     if (ssid[0]) network_connect(ssid,password);
 }
 int preference_volume(void) { return volume; }
 int preference_brightness(void) { return brightness; }
+#if !CONFIG_ADAM_BOARD_146
+int preference_alignment(void) { return saved_alignment; }
+bool preference_save_alignment(void)
+{
+    int value=alignment_degrees();
+    if (!storage_ok || nvs_set_i8(storage,"alignment",value)!=ESP_OK || nvs_commit(storage)!=ESP_OK)
+        return false;
+    saved_alignment=value;
+    return true;
+}
+#endif
 void preference_levels(int v,int b)
 {
     volume=v<0?0:v>100?100:v;

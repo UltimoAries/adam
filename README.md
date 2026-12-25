@@ -107,7 +107,7 @@ speaker/microphone unit and a Python head-end.
 
 ## Hardware Target & Setup Notes
 
-Current source firmware targets are **`v35-185`** and **`v35-146`**. Check the
+Current source firmware targets are **`v36-185`** and **`v36-146`**. Check the
 dashboard or `status` over USB for the version installed on each unit.
 Updating the head-end does not flash speakers. Older speakers still receive
 complete pages when the head-end supports [buffered replies](docs/BUFFERED_REPLIES.md).
@@ -199,6 +199,11 @@ Install **ESP-IDF 5.5.1** for `esp32s3`. The repository already includes the
 embedded wake-word model (`firmware/main/wake_model.tflite`) and generated
 listening chime (`firmware/main/listen_cue.pcm`).
 
+For [signed Wi-Fi updates](docs/FIRMWARE_OTA.md), initialize the installation
+key **before** building the USB recovery image. Existing speakers need one
+full USB installation for the new partition layout and rollback bootloader.
+Without a verification key, the speaker remains USB-only.
+
 ### Windows (PowerShell)
 
 `tools\idf.ps1` uses an active ESP-IDF environment (`$env:IDF_PATH`) or falls
@@ -206,12 +211,12 @@ back to standard Windows installations (`%USERPROFILE%\.espressif` or
 `C:\Espressif\esp-idf`):
 
 ```powershell
-# Original 1.85C BOX V2 (v35-185)
+# Original 1.85C BOX V2 (v36-185)
 .\tools\idf.ps1 -DIDF_TARGET=esp32s3 build
 # Replace COM6 with your unit's serial port:
 .\tools\idf.ps1 -p COM6 flash
 
-# Non-suffixed 1.46 only (v35-146), using its own USB port
+# Non-suffixed 1.46 only (v36-146), using its own USB port
 .\tools\idf146.ps1 build
 .\tools\idf146.ps1 -p <new-board-port> flash
 ```
@@ -273,6 +278,7 @@ interface.
 - [Training archive & human review workflow](docs/TRAINING_ARCHIVE.md)
 
 ### Firmware, Hardware & Wake Word
+- [Signed firmware updates over Wi-Fi and recovery](docs/FIRMWARE_OTA.md)
 - [Waveshare 1.46-inch board target, build, and feature differences](docs/BOARD_146.md)
 - [Illustrated sky home screen & status ring](docs/SPACE_PANEL.md)
 - [Touch UI & Wi-Fi configuration](docs/TOUCH_UI.md)

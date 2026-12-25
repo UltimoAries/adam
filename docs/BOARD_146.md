@@ -1,7 +1,7 @@
 # Waveshare ESP32-S3-Touch-LCD-1.46
 
-ADAM's separate `v33-146` source firmware target supports the non-suffixed 1.46-inch
-board. The original 1.85C BOX V2 remains the default build target (`v33-185`).
+ADAM's separate `v36-146` source firmware target supports the non-suffixed 1.46-inch
+board. The original 1.85C BOX V2 remains the default build target (`v36-185`).
 Installed units may run older firmware; the original Micro pilot runs v31.
 Do not flash either target onto the other hardware: GPIO15 is an amplifier
 enable on the 1.85C V2 but a microphone clock on the 1.46.
@@ -45,6 +45,9 @@ and SD-card playback are not implemented by this port. USB power is the initial
 supported operating mode. No battery-runtime claim is made.
 
 ## Build and restore
+
+For [Wi-Fi firmware updates](FIRMWARE_OTA.md), set up the signing key before
+the one-time USB migration. Use the **146** image and wrapper for this board.
 
 The dashboard's USB pairing option does **not** install firmware. It only sends
 the head-end address and device key to an already running ADAM application, using

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "board.h"
+#include "ota.h"
 
 enum { BG=0x030810, CARD=0x102535, EDGE=0x214458, WHITE=0xE9F4FA,
        MUTED=0x83A3B6, CYAN=0x40D9DC, GOLD=0xF4BC62 };
@@ -118,6 +119,27 @@ void ui_status(void)
 }
 void ui_render(int64_t now)
 {
+    if (ota_visible()) {
+        char line[40];
+        gfx_clear(BG);
+        centered(180,56,2,MUTED,"FIRMWARE");
+        centered(180,83,2,WHITE,ADAM_FIRMWARE_ID);
+        centered(180,122,2,CYAN,ota_message());
+        if (ota_waiting()) {
+            network_ip(line,sizeof(line));
+            centered(180,158,2,WHITE,line);
+            snprintf(line,sizeof(line),"ID %s",ota_device());
+            centered(180,183,2,WHITE,line);
+            snprintf(line,sizeof(line),"Window closes in %u s",ota_seconds());
+            centered(180,218,1,MUTED,line);
+            button(92,247,176,42,"CANCEL",GOLD);
+        } else if (ota_progress() && ota_progress()<=100) {
+            rounded(90,175,180,10,4,EDGE);
+            gfx_rect(94,178,172*ota_progress()/100,4,CYAN);
+        }
+        centered(180,305,1,GOLD,"Keep power connected");
+        return;
+    }
     if (intercom_active()) {
         gfx_clear(BG);rails(now);
         centered(180,88,2,CYAN,"INTERCOM");
@@ -177,7 +199,8 @@ void ui_render(int64_t now)
             rounded(76,113,208,60,10,EDGE); rounded(77,114,206,58,9,CARD);
             centered(180,125,2,CYAN,"Wi-Fi"); centered(180,153,1,MUTED,network_state());
             button(76,191,100,40,"HOME",WHITE); button(184,191,100,40,"VOICE",CYAN);
-            button(92,241,176,32,"AUDIO",CYAN);
+            button(82,241,94,36,"AUDIO",CYAN);
+            button(184,241,94,36,"UPDATE",WHITE);
         }
     } else if (page==PAIRING) {
         arrow(true);centered(180,72,2,WHITE,"HEAD-END SETUP");
@@ -286,6 +309,10 @@ void ui_touch(const touch_event_t *event,int64_t now)
     if (!event->pressed || (last_press && now-last_press<90000)) return;
     last_press=now; ++tap_count;
     int x=event->x,y=event->y;
+    if (ota_visible()) {
+        if (ota_waiting() && inside(x,y,92,247,176,42)) ota_cancel();
+        return;
+    }
     if (intercom_active()) {
         if (inside(x,y,92,235,176,42)) intercom_end();
         else if (x<76 && y>=85 && y<=275) preference_levels(preference_volume()+(y<180?10:-10),preference_brightness());
@@ -419,7 +446,8 @@ void ui_touch(const touch_event_t *event,int64_t now)
             if (inside(x,y,76,110,208,66)) open_wifi();
             else if (inside(x,y,76,188,100,45)) ui_page(false);
             else if (inside(x,y,184,188,100,45)) page=VOICE;
-            else if (inside(x,y,92,239,176,36)) page=AUDIO;
+            else if (inside(x,y,82,241,94,36)) page=AUDIO;
+            else if (inside(x,y,184,241,94,36)) ota_open();
         }
     }
 }

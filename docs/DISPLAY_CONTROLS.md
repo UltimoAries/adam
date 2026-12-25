@@ -34,6 +34,10 @@ the most recent animated interval when viewing a static diagnostic canvas.
 | `fps 5..30` | Set target animation frame-rate limit |
 | `display on` / `display off` | Enable or blank the ST77916 panel while retaining scene state and brightness |
 | `rotation 0\|90\|180\|270` | Set clockwise panel rotation (`90` moves TOP to the right) |
+| `alignment -15..15` | Preview fine alignment on a 1.85C V2 in whole degrees. Positive values turn the picture clockwise. |
+| `alignment status` / `alignment save` | Read the preview and saved values / save the current angle on this speaker only |
+| `ota status` | Show firmware, hardware ID, active slot, update readiness, trial and progress |
+| `ota open` / `ota cancel` | Open or close the [signed Wi-Fi update window](FIRMWARE_OTA.md) on an idle paired speaker |
 | `mirror 0\|1 0\|1` | Set panel X/Y MADCTL mirror bits relative to rotation |
 | `red` / `fill RRGGBB` | Pause animation and fill the 360×360 canvas with solid hex RGB |
 | `pattern colors` | Draw red, green, blue, white, black and gray calibration bars |
@@ -46,6 +50,21 @@ the most recent animated interval when viewing a static diagnostic canvas.
 | `touch target X Y` | Show a diagnostic touch crosshair (`X`/`Y` `20..339`) and enable raw touch logging |
 | `touch off` | Disable raw touch contact logging |
 | `snapshot` | Stream raw RGB565 framebuffer over USB (use `tools/snapshot.py`, not `control.py`) |
+
+### Fine alignment for one 1.85C V2
+
+Keep USB-C pointing down. Use `pattern grid` to compare the central line
+with a level reference, then `menu home` to check the clock. If the
+picture tilts counterclockwise, preview a small positive angle. For example,
+`alignment 3` turns it three degrees clockwise. Check taps on both edges.
+Only `alignment save` persists a preview. Reboot to discard a preview, or
+use `alignment 0` followed by `alignment save` to clear a saved adjustment.
+
+The default angle is zero. When active, the speaker rotates the picture
+about the center, including in USB snapshots, and maps physical touch back
+to logical coordinates. Injected `ui tap` coordinates remain logical. Pixel
+resampling can slightly change text edges and frame rate. The 1.46 uses
+its existing scaling and rotation path and has no fine-angle command.
 
 ## Wake, head-end, audio, microphone and resource commands
 

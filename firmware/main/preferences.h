@@ -1,9 +1,14 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "board.h"
 void preferences_init(void);
 int preference_volume(void);
 int preference_brightness(void);
+#if !CONFIG_ADAM_BOARD_146
+int preference_alignment(void);
+bool preference_save_alignment(void);
+#endif
 void preference_levels(int volume,int brightness);
 void preferences_tick(int64_t now);
 const char *network_ssid(void);

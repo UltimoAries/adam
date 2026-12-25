@@ -109,7 +109,7 @@ try:
 
     # Start via the UI, then stop by tapping the center, and replay via the UI.
     command('menu settings')
-    command('ui tap 180 255')
+    command('ui tap 130 255')  # Audio on v35 and on the split v36 row
     command('ui tap 180 195')
     assert fields(command('ui status'))['page'] == 'microphone'
     command('ui tap 180 205')
@@ -119,7 +119,7 @@ try:
     partial = state()
     assert partial['recording'] == '0' and 0 < int(partial['frames']) < 128000
     command('menu settings')
-    command('ui tap 180 255')
+    command('ui tap 130 255')
     command('ui tap 180 195')
     command('ui tap 125 255')
     assert fields(command('ui status'))['page'] == 'home'
@@ -135,7 +135,7 @@ finally:
         command('mic clear')
         command('volume '+original['volume'])
         command('menu settings')
-        command('ui tap 180 255')
+        command('ui tap 130 255')
         command('ui tap 180 195')
         final = dict(mic=state(), audio=fields(command('audio status')),
                      ui=fields(command('ui status')),

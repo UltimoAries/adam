@@ -18,6 +18,7 @@
 #include "esp_lcd_spd2010.h"
 #else
 #include "esp_lcd_st77916.h"
+#include "alignment.h"
 #include "panel_init_v2.h"
 #endif
 #include "esp_timer.h"
@@ -33,6 +34,7 @@
 #include "barge.h"
 #include "wake.h"
 #include "metrics.h"
+#include "ota.h"
 
 // Waveshare ESP32-S3-Touch-LCD-1.85C V2, manufacturer pin mapping.
 enum { WIDTH = 360, HEIGHT = 360, STRIPE = CONFIG_ADAM_BOARD_146?52:12, BACKLIGHT = 5, PANEL_SIZE=ADAM_PANEL_SIZE };
@@ -50,6 +52,7 @@ static int64_t stats_since;
 static unsigned stats_frames;
 static bool touch_logging;
 static bool ui_mode = true;
+static bool touch_ready;
 
 static bool color_done(esp_lcd_panel_io_handle_t io,
                        esp_lcd_panel_io_event_data_t *event, void *context)
@@ -90,7 +93,10 @@ static void present(void)
             destination[dy*PANEL_SIZE+x]=source[sy*WIDTH+sx];
         }
 #else
-        memcpy(pixels, gfx_buffer() + y * WIDTH, WIDTH * STRIPE * 2);
+        if (alignment_degrees())
+            alignment_rows((uint16_t *)pixels,gfx_buffer(),y,rows);
+        else
+            memcpy(pixels, gfx_buffer() + y * WIDTH, WIDTH * rows * 2);
 #endif
         ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, PANEL_SIZE,
                                                  y + rows, pixels));
@@ -259,7 +265,8 @@ static void init_display(void)
     space_render(esp_timer_get_time(),SPACE_IDLE,false);
     present();
     set_brightness(preference_brightness());
-    printf("Touch initialization: %s\n",touch_init(bus,expander)?"ready":"failed");
+    touch_ready=touch_init(bus,expander);
+    printf("Touch initialization: %s\n",touch_ready?"ready":"failed");
     printf("Audio initialization: %s\n",audio_init(bus,preference_volume())?"ready":"failed");
 }
 
@@ -303,6 +310,14 @@ static void command(char *line)
     unsigned rgb;
     if (n==1 && !strcmp(args[0],"resources")) {
         metrics_status();
+    } else if (n==2 && !strcmp(args[0],"ota") && !strcmp(args[1],"status")) {
+        ota_status();
+    } else if (n==2 && !strcmp(args[0],"ota") && !strcmp(args[1],"open")) {
+        if (ui_mode && display_on && ota_open()) { ui_page(false); ota_status(); }
+        else printf("ERR OTA window unavailable: %s\n",ota_message());
+    } else if (n==2 && !strcmp(args[0],"ota") && !strcmp(args[1],"cancel")) {
+        ota_cancel();
+        ota_status();
     } else if (n==5 && !strcmp(args[0],"headend") && !strcmp(args[1],"config")) {
         printf("%s headend configured\n",headend_configure(args[2],args[3],args[4])?"OK":"ERR");
     } else if (n==2 && !strcmp(args[0],"headend") && !strcmp(args[1],"status")) {
@@ -389,14 +404,37 @@ static void command(char *line)
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel,true));
         set_brightness(preference_brightness()); ui_page(!strcmp(args[1],"settings"));
         printf("OK menu %s\n",args[1]);
+#if !CONFIG_ADAM_BOARD_146
+    } else if (n==2 && !strcmp(args[0],"alignment")) {
+        if (!strcmp(args[1],"save")) {
+            if (ota_visible() || !preference_save_alignment()) {
+                printf("ERR cannot save alignment\n"); return;
+            }
+        } else if (number(args[1],-ALIGNMENT_LIMIT,ALIGNMENT_LIMIT,&a)) {
+            alignment_set(a);
+            present();
+        } else if (strcmp(args[1],"status")) {
+            printf("ERR alignment -15..15, status or save\n"); return;
+        }
+        printf("OK alignment degrees=%d saved=%d\n",alignment_degrees(),preference_alignment());
+#endif
     } else if (n==1 && !strcmp(args[0],"snapshot")) {
         printf("FRAME %d\n",WIDTH*HEIGHT*2); fflush(stdout);
-        const uint8_t *frame=(const uint8_t *)gfx_buffer();
-        for (int sent=0;sent<WIDTH*HEIGHT*2;) {
-            int chunk=WIDTH*HEIGHT*2-sent; if (chunk>512) chunk=512;
-            int wrote=usb_serial_jtag_write_bytes(frame+sent,chunk,pdMS_TO_TICKS(3000));
-            if (wrote<=0) break;
-            sent+=wrote;
+        for (int y=0;y<HEIGHT;y+=STRIPE) {
+            int rows=HEIGHT-y<STRIPE?HEIGHT-y:STRIPE;
+            const uint8_t *frame=(const uint8_t *)(gfx_buffer()+y*WIDTH);
+#if !CONFIG_ADAM_BOARD_146
+            if (alignment_degrees()) {
+                alignment_rows((uint16_t *)pixels,gfx_buffer(),y,rows);
+                frame=pixels;
+            }
+#endif
+            for (int sent=0;sent<WIDTH*rows*2;) {
+                int chunk=WIDTH*rows*2-sent; if (chunk>512) chunk=512;
+                int wrote=usb_serial_jtag_write_bytes(frame+sent,chunk,pdMS_TO_TICKS(3000));
+                if (wrote<=0) return;
+                sent+=wrote;
+            }
         }
     } else if (n==2 && !strcmp(args[0],"touch") && !strcmp(args[1],"status")) {
         touch_status();
@@ -502,7 +540,10 @@ static void command(char *line)
                "mic download (binary) | mic play 1/2 | audio status/clocks/test/stop | audio loopback 0/1 | "
                "audio tone 100..4000 100..30000 | volume 0..100 | sky live/HH MM | sky weather live/CODE | "
                "timer preview SEC [LABEL] | timer clear | "
-               "status | ui status | ui tap X Y | menu home/settings | touch status | touch target X Y | "
+               "status | ota status/open/cancel | ui status | ui tap X Y | menu home/settings | touch status | touch target X Y | "
+#if !CONFIG_ADAM_BOARD_146
+               "alignment -15..15/status/save | "
+#endif
                "touch off | snapshot (binary) | red | fill RRGGBB | brightness 0..100 | "
                "pattern grid/colors | rotation 0/90/180/270 | mirror 0/1 0/1 | "
                "display on/off | fps 5..30 | rect x y w h RRGGBB | "
@@ -518,6 +559,7 @@ void app_main(void)
     usb_serial_jtag_vfs_use_driver();
     setvbuf(stdout,NULL,_IONBF,0);
     printf("Display UI " ADAM_FIRMWARE_ID ": " ADAM_BOARD_NAME "\n");
+    ota_init();
     preferences_init();
     init_display();
     headend_init();
@@ -550,11 +592,15 @@ void app_main(void)
                 if ((rotation==90 || rotation==180)^mirror_x) touch.x=359-touch.x;
                 if ((rotation==180 || rotation==270)^mirror_y) touch.y=359-touch.y;
                 if (rotation==90 || rotation==270) { int x=touch.x; touch.x=touch.y; touch.y=x; }
+#if !CONFIG_ADAM_BOARD_146
+                if (alignment_degrees() && !alignment_touch(&touch.x,&touch.y)) continue;
+#endif
                 ui_touch(&touch,now);
                 if (touch.pressed && brightness!=preference_brightness()) set_brightness(preference_brightness());
             }
         }
         preferences_tick(now);
+        ota_tick(now,touch_ready && frame_count>=5);
         metrics_tick(now);
         headend_timer_tick(now);
         if ((ui_mode || home_mode) && display_on && now>=next_frame) {

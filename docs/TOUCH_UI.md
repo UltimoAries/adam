@@ -33,6 +33,7 @@ stop it immediately).
 | **Settings → Voice → Pair / Server** | On v34+, enter a private LAN IPv4 address and an eight-digit dashboard code to pair over Wi-Fi |
 | **Settings → Wi-Fi** | Scan 2.4 GHz networks, enter SSID/password, connect, or forget saved credentials |
 | **Settings → Audio** | Play a test chime or 10-second tone, stop playback, or open **MIC TEST** |
+| **Settings → Update** | Open a two-minute [signed firmware update](FIRMWARE_OTA.md) window on this speaker. **Cancel** closes the window before transfer. |
 
 Touch brightness enforces a 10% minimum so the screen cannot be accidentally
 blanked by touch (`brightness 0` remains available over USB for diagnostics).

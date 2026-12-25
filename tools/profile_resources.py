@@ -85,7 +85,7 @@ try:
 
     command('menu settings')
     measure('settings_wifi_idle', count=2)
-    command('ui tap 180 255')
+    command('ui tap 130 255')  # Audio on v35 and on the split v36 row
     assert fields(command('ui status'))['page'] == 'audio'
     before = int(fields(command('audio status'))['completed'])
     command('ui tap 125 145')  # CHIME
