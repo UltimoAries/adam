@@ -133,8 +133,13 @@ async def check(wake_audio=None):
                 """))
                 await until("document.querySelector('#accessMessage')?.textContent.includes('Sign in')")
                 await js("fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password:'test-only-password-123'})})")
-                await cdp('Page.reload'); await until("document.querySelector('#talk') && !document.querySelector('#talk').disabled")
+                await cdp('Page.reload')
+                await until("document.querySelector('#map')?.contentDocument?.querySelector('.light-marker')")
+                assert await js("!!document.querySelector('#map').contentDocument.querySelector('#kioskChristmas') === (new Date().getMonth() === 11)")
+                await cdp('Page.navigate', dict(url=base+'/kiosk?christmas=off'))
+                await until("document.querySelector('#talk') && !document.querySelector('#talk').disabled")
                 await until("document.querySelector('#map').contentDocument?.querySelector('.light-marker')")
+                assert await js("!document.querySelector('#map').contentDocument.querySelector('#kioskChristmas')")
                 assert await js("document.querySelector('#map').contentDocument.querySelector('#moveMode').hidden")
                 assert await js('idleTimers.size===1')
                 # Activity in the iframe replaces the idle deadline.
@@ -232,8 +237,17 @@ async def check(wake_audio=None):
                     await until("replyEnds.length===3")
                 # Replay is audio only. Reload cannot repeat an action.
                 previous_page = await js("performance.timeOrigin")
+                await js("history.replaceState(null, '', '/kiosk?christmas=classic')")
                 await click('#play'); await cdp('Page.reload')
                 await until(f"performance.timeOrigin !== {previous_page} && window.idleTimers?.size===1 && document.querySelector('#talk') && !document.querySelector('#talk').disabled")
+                await until("document.querySelector('#map').contentDocument?.querySelector('#kioskChristmas image')")
+                assert await js("""(() => {
+                    const doc = document.querySelector('#map').contentDocument;
+                    const layer = doc.getElementById('kioskChristmas'), marker = doc.querySelector('.light-marker');
+                    const rect = marker.getBoundingClientRect();
+                    return layer.getAttribute('aria-hidden') === 'true' && getComputedStyle(layer).pointerEvents === 'none'
+                        && doc.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2)?.closest('.light-marker') === marker;
+                })()""")
                 await cdp('Emulation.setDeviceMetricsOverride',dict(width=390,height=844,deviceScaleFactor=1,mobile=True))
                 assert await js('document.documentElement.scrollWidth<=innerWidth')
                 await js('expireIdle()')

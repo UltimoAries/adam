@@ -64,6 +64,15 @@ the map to view cameras, or right on video to return to the map. The tab buttons
 and arrow keys provide the same navigation. A swipe starting on a light marker
 does not operate the light. The first touch on the dark screensaver only wakes it.
 
+When opened in December by the tablet's local calendar, `/kiosk` frames the
+map with colored lights, a Santa hat and evergreen garland. Reload the page
+after a deployment or a change of month. Use `/kiosk?christmas=off` for the
+plain map or `/kiosk?christmas=classic` to show the decorations year-round.
+The choice applies only to that URL. The artwork sits behind the light
+buttons, ignores taps and swipes, and leaves the saved floor plan and marker
+positions unchanged. The camera page, standalone map and wall display keep
+their usual appearance.
+
 Camera cards start with a lower-resolution stream. **Enlarge** selects the main
 stream and hides the other cards; **Back to overview** restores the overview.
 Video is always muted, so it cannot compete with wake detection or spoken replies.
