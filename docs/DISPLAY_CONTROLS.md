@@ -8,6 +8,13 @@ navigation controls; they hide automatically after eight seconds. Saved volume,
 brightness, wake enable state, Wi-Fi credentials and head-end pairing survive
 reboot.
 
+In v37 the [standby display](TOUCH_UI.md#standby) defaults to a dim clock
+after five idle minutes. For a quick USB check on idle Home, send three
+`ui tap 180 180` presses 100–400 ms apart. Inspect `ui status` for
+`page=standby` and `status` for the temporary backlight level. The next tap
+wakes Home. The saved brightness stays unchanged. The manual `display off`
+diagnostic still disables the panel and UI touch handling until `display on`.
+
 USB diagnostics and control commands are newline-terminated ASCII sent over the
 ESP32-S3 native USB Serial/JTAG port (for example `COM6` on Windows or
 `/dev/ttyACM0` on Linux) via `tools/control.py`. See [TOUCH_UI.md](TOUCH_UI.md)
@@ -25,7 +32,7 @@ the most recent animated interval when viewing a static diagnostic canvas.
 | --- | --- |
 | `status` / `help` | Report display/frame diagnostics / list serial commands |
 | `menu home` / `menu settings` | Open the Home sky screen or Settings menu and disable raw touch logging (`menu eye` aliases `menu home`) |
-| `ui status` | Active UI page, saved volume/brightness, wake toggle, Wi-Fi state/IP, press count and event-task stack margin |
+| `ui status` | Active UI page, saved volume/brightness, `standby_min` (0 disables automatic standby), `standby_mode` (clock or black), Wi-Fi state/IP, press count and event-task stack margin |
 | `ui tap X Y` | Inject a logical-coordinate (`0..359`) press into the active UI |
 | `sky HH MM` / `sky live` | Preview an idle time-of-day sky palette for 60 seconds / restore live local time |
 | `sky weather CODE` / `sky weather live` | Preview a WMO background weather scene for 60 seconds / restore live weather (text readings stay live) |

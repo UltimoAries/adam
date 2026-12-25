@@ -17,7 +17,8 @@
 
 enum { BG=0x030810, CARD=0x102535, EDGE=0x214458, WHITE=0xE9F4FA,
        MUTED=0x83A3B6, CYAN=0x40D9DC, GOLD=0xF4BC62 };
-typedef enum { HOME, SETTINGS, WIFI, KEYBOARD, FORGET, NETWORKS, AUDIO, MICROPHONE, VOICE, PAIRING, NUMBERPAD } page_t;
+typedef enum { HOME, SETTINGS, WIFI, KEYBOARD, FORGET, NETWORKS, AUDIO, MICROPHONE, VOICE,
+               PAIRING, NUMBERPAD, STANDBY_SETTINGS, STANDBY } page_t;
 static page_t page;
 static space_state_t home_scene;
 static char draft_ssid[33],draft_password[65],edit[65],notice[40];
@@ -29,6 +30,9 @@ static unsigned keyboard_mode,tap_count;
 static unsigned network_page;
 static int highlight;
 static int64_t highlight_until,last_press,controls_until;
+static int64_t last_activity;
+static unsigned clock_taps,seen_detections;
+static bool standby_drawn;
 static const char *const lower_rows[]={"qwertyuiop","asdfghjkl","zxcvbnm"};
 static const char *const symbol_rows[]={"1234567890","!@#$%^&*()","-_+=/\\:;.,"};
 static const char *const extra_rows[]={"?\"'`~|<>","[]{}",""};
@@ -96,28 +100,53 @@ static void keyboard_row(unsigned row,char *dest)
     snprintf(dest,11,"%s",src);
     if (keyboard_mode==1) for (char *p=dest;*p;++p) *p=toupper((unsigned char)*p);
 }
-void ui_init(void) { page=HOME; }
+void ui_init(void)
+{
+    seen_detections=wake_detections();
+    ui_page(false);
+}
 void ui_page(bool settings)
 {
     page=settings?SETTINGS:HOME; notice[0]=0;
     memset(edit,0,sizeof(edit)); memset(draft_password,0,sizeof(draft_password));
     memset(pair_code,0,sizeof(pair_code));replace_until=0;
-    controls_until=0;
+    controls_until=0;clock_taps=0;last_activity=esp_timer_get_time();
 }
+bool ui_standby(void) { return page==STANDBY; }
+
+static bool display_busy(int64_t now)
+{
+    // Also wake on a local detection when the head-end cannot accept a session.
+    unsigned detections=wake_detections();
+    bool detected=detections!=seen_detections;
+    seen_detections=detections;
+    return detected || ota_visible() || headend_busy() || mic_recording() ||
+           audio_is_playing() || audio_clip_busy() || space_timer_ringing(now);
+}
+
+static void enter_standby(void)
+{
+    page=STANDBY;
+    controls_until=0;
+    clock_taps=0;
+    standby_drawn=false;
+}
+
 const char *ui_name(void)
 {
-    static const char *const names[]={"home","settings","wifi","keyboard","forget","networks","audio","microphone","voice","pairing","numberpad"};
+    static const char *const names[]={"home","settings","wifi","keyboard","forget","networks","audio","microphone","voice","pairing","numberpad","standby_settings","standby"};
     return names[page];
 }
 void ui_status(void)
 {
     char ip[20]; network_ip(ip,sizeof(ip));
-    printf("OK ui page=%s volume=%d brightness=%d wifi=%s ip=%s taps=%u keyboard=%u field=%s scan=%s networks=%u list_page=%u event_stack_min=%u controls=%d scene=%s\n",
+    printf("OK ui page=%s volume=%d brightness=%d wifi=%s ip=%s taps=%u keyboard=%u field=%s scan=%s networks=%u list_page=%u event_stack_min=%u controls=%d scene=%s standby_min=%u standby_mode=%s\n",
            ui_name(),preference_volume(),preference_brightness(),network_state(),ip[0]?ip:"none",
-           tap_count,keyboard_mode,page==NUMBERPAD?(editing_code?"pair_code":"pair_ip"):editing_password?"password":"ssid",network_scan_state(),network_scan_count(),network_page,network_event_stack_min(),page!=HOME || esp_timer_get_time()<controls_until,
-           page==HOME?(home_scene==SPACE_LISTENING?"listening":home_scene==SPACE_PLAYING?"playing":"idle"):"menu");
+           tap_count,keyboard_mode,page==NUMBERPAD?(editing_code?"pair_code":"pair_ip"):editing_password?"password":"ssid",network_scan_state(),network_scan_count(),network_page,network_event_stack_min(),!ui_standby() && (page!=HOME || esp_timer_get_time()<controls_until),
+           ui_standby()?"standby":page==HOME?(home_scene==SPACE_LISTENING?"listening":home_scene==SPACE_PLAYING?"playing":"idle"):"menu",
+           preference_standby_minutes(),preference_standby_clock()?"clock":"black");
 }
-void ui_render(int64_t now)
+static void render_page(int64_t now)
 {
     if (ota_visible()) {
         char line[40];
@@ -163,7 +192,24 @@ void ui_render(int64_t now)
         if (now<controls_until) { rails(now);arrow(true);arrow(false); }
         return;
     } else gfx_clear(BG);
-    if (page==SETTINGS || page==AUDIO || page==MICROPHONE || page==VOICE) {
+    if (page==STANDBY_SETTINGS) {
+        arrow(true);arrow(false);
+        centered(180,76,2,WHITE,"STANDBY");
+        centered(180,105,1,MUTED,"AFTER INACTIVITY");
+        button(82,122,44,42,"-",CYAN);
+        button(234,122,44,42,"+",CYAN);
+        unsigned minutes=preference_standby_minutes();
+        char delay[16];
+        snprintf(delay,sizeof(delay),"%u MIN",minutes);
+        centered(180,136,2,WHITE,minutes?delay:"OFF");
+        centered(180,182,1,MUTED,"STANDBY DISPLAY");
+        bool clock=preference_standby_clock();
+        button(82,199,94,42,"CLOCK",clock?CYAN:MUTED);
+        button(184,199,94,42,"BLACK",clock?MUTED:CYAN);
+        gfx_rect(clock?101:203,233,56,3,CYAN);
+        centered(180,263,1,WHITE,"Triple tap the Home clock");
+        centered(180,277,1,MUTED,"to enter standby now");
+    } else if (page==SETTINGS || page==AUDIO || page==MICROPHONE || page==VOICE) {
         rails(now); arrow(true); arrow(false);
         char title[24];
         snprintf(title,sizeof(title),"%s",page==VOICE?"VOICE":page==AUDIO?"AUDIO":page==MICROPHONE?"MICROPHONE":"SETTINGS");
@@ -196,8 +242,9 @@ void ui_render(int64_t now)
             button(184,205,100,38,wake_enabled()?"WAKE ON":"WAKE OFF",CYAN);
             button(92,251,176,32,"PAIR / SERVER",WHITE);
         } else {
-            rounded(76,113,208,60,10,EDGE); rounded(77,114,206,58,9,CARD);
-            centered(180,125,2,CYAN,"Wi-Fi"); centered(180,153,1,MUTED,network_state());
+            rounded(82,99,196,46,8,EDGE); rounded(83,100,194,44,7,CARD);
+            centered(180,106,2,CYAN,"Wi-Fi"); centered(180,128,1,MUTED,network_state());
+            button(82,150,196,36,"STANDBY",WHITE);
             button(76,191,100,40,"HOME",WHITE); button(184,191,100,40,"VOICE",CYAN);
             button(82,241,94,36,"AUDIO",CYAN);
             button(184,241,94,36,"UPDATE",WHITE);
@@ -286,6 +333,28 @@ void ui_render(int64_t now)
         centered(180,314,1,MUTED,"Top arrow cancels editing");
     }
 }
+bool ui_render(int64_t now)
+{
+    // Leave network setup and pairing forms intact, even during a long pause.
+    bool setup=page==WIFI || page==KEYBOARD || page==NETWORKS || page==FORGET ||
+               page==PAIRING || page==NUMBERPAD;
+    unsigned minutes=preference_standby_minutes();
+    if (display_busy(now) || setup) {
+        last_activity=now;
+        clock_taps=0;
+        if (ui_standby()) page=HOME;
+    } else if (!ui_standby() && minutes && now-last_activity>=minutes*60000000LL) {
+        enter_standby();
+    }
+    if (ui_standby()) {
+        bool changed=space_render_standby(now,preference_standby_clock(),!standby_drawn);
+        standby_drawn=true;
+        return changed;
+    }
+    render_page(now);
+    return true;
+}
+
 static void open_wifi(void)
 {
     snprintf(draft_ssid,sizeof(draft_ssid),"%s",network_ssid());
@@ -307,8 +376,19 @@ void ui_touch(const touch_event_t *event,int64_t now)
 {
     // One action per press; holding or sliding cannot cross into another control.
     if (!event->pressed || (last_press && now-last_press<90000)) return;
-    last_press=now; ++tap_count;
+    int64_t gap=now-last_press;
+    last_press=last_activity=now; ++tap_count;
     int x=event->x,y=event->y;
+    if (ui_standby()) {
+        page=HOME;
+        return; // A wake tap must never dismiss an alarm or operate a hidden control.
+    }
+    // Only the clock area is a shortcut. Keep repeated rail taps, the timer
+    // controls below the clock and every menu out of the gesture.
+    if (page==HOME && inside(x,y,82,132,196,82) && !display_busy(now)) {
+        clock_taps=gap<=400000?clock_taps+1:1;
+        if (clock_taps==3) { enter_standby();return; }
+    } else clock_taps=0;
     if (ota_visible()) {
         if (ota_waiting() && inside(x,y,92,247,176,42)) ota_cancel();
         return;
@@ -331,7 +411,14 @@ void ui_touch(const touch_event_t *event,int64_t now)
             return; // First touch reveals controls without changing a level or page.
         }
     }
-    if (page==PAIRING) {
+    if (page==STANDBY_SETTINGS) {
+        if (inside(x,y,140,5,80,62)) ui_page(true);
+        else if (inside(x,y,140,297,80,62)) ui_page(false);
+        else if (inside(x,y,82,122,44,42)) preference_step_timeout(-1);
+        else if (inside(x,y,234,122,44,42)) preference_step_timeout(1);
+        else if (inside(x,y,82,199,94,42)) preference_set_clock(true);
+        else if (inside(x,y,184,199,94,42)) preference_set_clock(false);
+    } else if (page==PAIRING) {
         if (inside(x,y,142,5,76,60)) { memset(pair_code,0,sizeof(pair_code));replace_until=0;page=VOICE;return; }
         if (inside(x,y,82,111,196,38) || inside(x,y,82,175,196,38)) {
             editing_code=y>=175;replace_until=0;
@@ -443,7 +530,8 @@ void ui_touch(const touch_event_t *event,int64_t now)
             }
         }
         else if (page==SETTINGS) {
-            if (inside(x,y,76,110,208,66)) open_wifi();
+            if (inside(x,y,82,99,196,46)) open_wifi();
+            else if (inside(x,y,82,150,196,36)) page=STANDBY_SETTINGS;
             else if (inside(x,y,76,188,100,45)) ui_page(false);
             else if (inside(x,y,184,188,100,45)) page=VOICE;
             else if (inside(x,y,82,241,94,36)) page=AUDIO;

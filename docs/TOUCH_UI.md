@@ -29,6 +29,7 @@ stop it immediately).
 | Center tap | Hide visible controls when idle, silence a ringing timer, or cancel active listening/playback immediately |
 | Home timer bar `[X]` → `[OK?]` | 1st tap arms gold `OK?` confirmation for 3 s; 2nd tap cancels the timer (tap bar body to cycle when 3+ active) |
 | **Settings → Home** | Return to the live sky home screen |
+| **Settings → Standby** | Set the inactivity timeout and choose a dim clock or a black screen |
 | **Settings → Voice** | Toggle on-device **Hey Adam** wake detection (mute/enable), start a **Talk 8S** Wi-Fi capture, or view head-end pairing/poll status |
 | **Settings → Voice → Pair / Server** | On v34+, enter a private LAN IPv4 address and an eight-digit dashboard code to pair over Wi-Fi |
 | **Settings → Wi-Fi** | Scan 2.4 GHz networks, enter SSID/password, connect, or forget saved credentials |
@@ -40,6 +41,28 @@ blanked by touch (`brightness 0` remains available over USB for diagnostics).
 Volume and brightness persist to NVS one second after the last adjustment. Each
 tap steps once; holding or dragging does not auto-repeat. Volume uses a tapered
 gain curve for finer control at low listening levels.
+
+## Standby
+
+Starting with v37, an idle speaker shows a dim clock on black after **5 minutes**.
+To enter standby immediately, **tap the Home clock three times** with no more
+than 400 ms between taps. The shortcut works with the controls hidden or visible.
+Taps on the level controls, timer bars and menus never count toward it.
+
+In **Settings → Standby**, use **−** and **+** to cycle through **Off**, **1**,
+**2**, **5**, **10**, **15** and **30** minutes. Off disables the automatic
+timeout. The triple tap still works. Choose **Clock** for the local time at 10%
+backlight or **Black** for a blank screen with the backlight off. The underline
+marks the current choice. The speaker saves both settings locally after a second.
+The top arrow returns to Settings and the bottom arrow returns to Home.
+
+**Tap anywhere once** to wake up at the usual brightness. That tap only wakes
+the screen. An enabled **Hey Adam** detection, recording, spoken reply, page,
+intercom call or ringing timer also wakes the display. Standby leaves Wi-Fi,
+the microphone's existing wake setting, audio and timers running. A countdown
+can continue in standby and wakes the display at zero, even if muted.
+Ongoing sessions, firmware updates, Wi-Fi setup and pairing keep the display
+awake. Routine server polls and weather changes do not reset the idle timer.
 
 ## Voice and head-end
 

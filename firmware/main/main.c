@@ -72,6 +72,11 @@ static void set_brightness(unsigned value)
 
 static void present(void)
 {
+    // Keep the panel and touch controller available. Only the backlight changes,
+    // leaving the saved brightness alone. Restore it after drawing the wake frame.
+    static bool dimmed;
+    bool standby=ui_mode && ui_standby();
+    if (standby && !dimmed) set_brightness(preference_standby_clock()?10:0);
     int64_t start = esp_timer_get_time();
     for (int y = 0; y < PANEL_SIZE; y += STRIPE) {
         int rows=PANEL_SIZE-y<STRIPE?PANEL_SIZE-y:STRIPE;
@@ -107,6 +112,8 @@ static void present(void)
         }
     }
     transfer_us = esp_timer_get_time() - start;
+    if (dimmed && !standby) set_brightness(preference_brightness());
+    dimmed=standby;
     ++frame_count;
     ++stats_frames;
     int64_t now = esp_timer_get_time();
@@ -297,6 +304,14 @@ static void orient(void)
 #endif
     present();
 }
+static void handle_touch(const touch_event_t *event,int64_t now)
+{
+    bool sleeping=ui_standby();
+    ui_touch(event,now);
+    if (event->pressed && !sleeping && !ui_standby() && brightness!=preference_brightness())
+        set_brightness(preference_brightness());
+}
+
 static void command(char *line)
 {
     char *args[24], *save;
@@ -395,8 +410,7 @@ static void command(char *line)
                number(args[2],0,359,&a) && number(args[3],0,359,&b)) {
         if (!ui_mode || !display_on) { printf("ERR UI is not active\n"); return; }
         touch_event_t tap={.x=a,.y=b,.down=true,.pressed=true};
-        ui_touch(&tap,esp_timer_get_time());
-        set_brightness(preference_brightness());
+        handle_touch(&tap,esp_timer_get_time());
         printf("OK ui tap\n");
     } else if (n==2 && !strcmp(args[0],"menu") &&
                (!strcmp(args[1],"home") || !strcmp(args[1],"eye") || !strcmp(args[1],"settings"))) {
@@ -595,8 +609,7 @@ void app_main(void)
 #if !CONFIG_ADAM_BOARD_146
                 if (alignment_degrees() && !alignment_touch(&touch.x,&touch.y)) continue;
 #endif
-                ui_touch(&touch,now);
-                if (touch.pressed && brightness!=preference_brightness()) set_brightness(preference_brightness());
+                handle_touch(&touch,now);
             }
         }
         preferences_tick(now);
@@ -604,10 +617,15 @@ void app_main(void)
         metrics_tick(now);
         headend_timer_tick(now);
         if ((ui_mode || home_mode) && display_on && now>=next_frame) {
-            if (ui_mode) ui_render(now); else space_render(now,SPACE_IDLE,false);
-            render_us=esp_timer_get_time()-now;
-            present();
-            next_frame=now+(ui_mode && strcmp(ui_name(),"home")?100000:1000000/target_fps);
+            bool redraw=true;
+            if (ui_mode) redraw=ui_render(now); else space_render(now,SPACE_IDLE,false);
+            if (redraw) {
+                render_us=esp_timer_get_time()-now;
+                present();
+            }
+            // Continue checking for wake events even when no pixels have changed.
+            next_frame=now+(ui_mode && ui_standby()?40000:
+                            ui_mode && strcmp(ui_name(),"home")?100000:1000000/target_fps);
         }
         vTaskDelay(1);
     }

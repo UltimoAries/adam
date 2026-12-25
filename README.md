@@ -107,10 +107,14 @@ speaker/microphone unit and a Python head-end.
 
 ## Hardware Target & Setup Notes
 
-Current source firmware targets are **`v36-185`** and **`v36-146`**. Check the
+Current source firmware targets are **`v37-185`** and **`v37-146`**. Check the
 dashboard or `status` over USB for the version installed on each unit.
 Updating the head-end does not flash speakers. Older speakers still receive
 complete pages when the head-end supports [buffered replies](docs/BUFFERED_REPLIES.md).
+
+In v37, speakers show a dim clock on black after five idle minutes. Triple-tap
+the Home clock for immediate [standby](docs/TOUCH_UI.md#standby), or open
+**Settings → Standby** to change the delay or turn the backlight off in standby.
 
 - **Target unit:** **Waveshare ESP32-S3-Touch-LCD-1.85C-BOX V2** (`ESP32-S3`,
   16 MB flash, 8 MB octal PSRAM, ST77916 360×360 QSPI round LCD, CST816 touch,
@@ -211,12 +215,12 @@ back to standard Windows installations (`%USERPROFILE%\.espressif` or
 `C:\Espressif\esp-idf`):
 
 ```powershell
-# Original 1.85C BOX V2 (v36-185)
+# Original 1.85C BOX V2 (v37-185)
 .\tools\idf.ps1 -DIDF_TARGET=esp32s3 build
 # Replace COM6 with your unit's serial port:
 .\tools\idf.ps1 -p COM6 flash
 
-# Non-suffixed 1.46 only (v36-146), using its own USB port
+# Non-suffixed 1.46 only (v37-146), using its own USB port
 .\tools\idf146.ps1 build
 .\tools\idf146.ps1 -p <new-board-port> flash
 ```

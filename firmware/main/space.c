@@ -654,16 +654,52 @@ static void llm_ring(headend_llm_t provider)
     }
 }
 
+static int64_t panel_epoch(const headend_panel_t *p,int64_t now)
+{
+    return p->unix_time+(p->clock_ready?(now-p->synced_us)/1000000:0);
+}
+
+static void clock_text(const struct tm *tm,char clock[8],char period[4])
+{
+    snprintf(clock,8,"%d:%02d",tm->tm_hour%12?tm->tm_hour%12:12,tm->tm_min);
+    snprintf(period,4,"%s",tm->tm_hour>=12?"PM":"AM");
+}
+
+bool space_render_standby(int64_t now,bool show_clock,bool first)
+{
+    static int64_t last_minute;
+    if (!show_clock) {
+        if (first) gfx_clear(0);
+        return first;
+    }
+    headend_panel_t p;headend_panel(&p);
+    time_t local=(time_t)(panel_epoch(&p,now)+p.utc_offset);
+    int64_t minute=p.clock_ready?local/60:-1;
+    if (!first && minute==last_minute) return false;
+    last_minute=minute;
+    char clock[8]="--:--",period[4]="";
+    if (p.clock_ready) {
+        struct tm tm;
+        gmtime_r(&local,&tm);
+        clock_text(&tm,clock,period);
+    }
+    gfx_clear(0);
+    int width=((int)strlen(clock)*6-1)*7;
+    int left=180-(width+(period[0]?32:0))/2;
+    gfx_text(left,156,7,CREAM,clock);
+    if (period[0]) gfx_text(left+width+10,191,2,CREAM,period);
+    return true;
+}
+
 void space_render(int64_t now,space_state_t activity,bool controls)
 {
     headend_panel_t p;headend_panel(&p);
     char clock[8]="--:--",date[12]="--- --",weekday[12]="SYNCING",period[4]="";
     int local_seconds=0;
-    int64_t epoch=p.unix_time+(p.clock_ready?(now-p.synced_us)/1000000:0);
+    int64_t epoch=panel_epoch(&p,now);
     if (p.clock_ready) {
         time_t local=(time_t)(epoch+p.utc_offset);struct tm tm;gmtime_r(&local,&tm);
-        snprintf(clock,sizeof(clock),"%d:%02d",tm.tm_hour%12?tm.tm_hour%12:12,tm.tm_min);
-        snprintf(period,sizeof(period),"%s",tm.tm_hour>=12?"PM":"AM");
+        clock_text(&tm,clock,period);
         strftime(date,sizeof(date),"%b %d",&tm);
         for (char *s=date;*s;++s) *s=toupper((unsigned char)*s);
         strftime(weekday,sizeof(weekday),"%A",&tm);

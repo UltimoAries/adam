@@ -21,6 +21,10 @@ static int saved_alignment;
 static nvs_handle_t storage;
 static bool storage_ok,network_initialized,network_enabled;
 static int volume=50,brightness=50,retries;
+// Store minutes, not the index, so future choices can change independently.
+static const uint8_t timeouts[]={0,1,2,5,10,15,30};
+static unsigned standby_minutes=5;
+static bool standby_clock=true;
 static int64_t save_after,connect_after,connect_deadline;
 static char ssid[33],password[65],address[20];
 static enum { IDLE,STARTING,JOINING,CONNECTED,FAILED } state;
@@ -81,6 +85,9 @@ void preferences_init(void)
     uint8_t value;
     if (nvs_get_u8(storage,"volume",&value)==ESP_OK && value<=100) volume=value;
     if (nvs_get_u8(storage,"brightness",&value)==ESP_OK && value>=10 && value<=100) brightness=value;
+    if (nvs_get_u8(storage,"standby_min",&value)==ESP_OK && memchr(timeouts,value,sizeof(timeouts)))
+        standby_minutes=value;
+    if (nvs_get_u8(storage,"standby_clock",&value)==ESP_OK && value<=1) standby_clock=value;
 #if !CONFIG_ADAM_BOARD_146
     int8_t degrees;
     if (nvs_get_i8(storage,"alignment",&degrees)==ESP_OK && alignment_set(degrees))
@@ -92,6 +99,23 @@ void preferences_init(void)
 }
 int preference_volume(void) { return volume; }
 int preference_brightness(void) { return brightness; }
+unsigned preference_standby_minutes(void) { return standby_minutes; }
+bool preference_standby_clock(void) { return standby_clock; }
+void preference_step_timeout(int step)
+{
+    const int count=sizeof(timeouts)/sizeof(timeouts[0]);
+    for (int i=0;i<count;++i) if (timeouts[i]==standby_minutes) {
+        standby_minutes=timeouts[(i+count+step)%count];
+        save_after=esp_timer_get_time()+1000000;
+        return;
+    }
+}
+void preference_set_clock(bool show)
+{
+    if (standby_clock==show) return;
+    standby_clock=show;
+    save_after=esp_timer_get_time()+1000000;
+}
 #if !CONFIG_ADAM_BOARD_146
 int preference_alignment(void) { return saved_alignment; }
 bool preference_save_alignment(void)
@@ -214,7 +238,10 @@ void preferences_tick(int64_t now)
     }
     if (save_after && now>=save_after) {
         if (storage_ok) {
-            nvs_set_u8(storage,"volume",volume); nvs_set_u8(storage,"brightness",brightness); nvs_commit(storage);
+            nvs_set_u8(storage,"volume",volume); nvs_set_u8(storage,"brightness",brightness);
+            nvs_set_u8(storage,"standby_min",standby_minutes);
+            nvs_set_u8(storage,"standby_clock",standby_clock);
+            nvs_commit(storage);
         }
         save_after=0;
     }

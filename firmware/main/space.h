@@ -4,6 +4,8 @@
 typedef enum { SPACE_IDLE, SPACE_LISTENING, SPACE_PLAYING } space_state_t;
 void space_init(void);
 void space_render(int64_t now, space_state_t activity, bool controls);
+// False when the last standby frame is still current and no transfer is needed.
+bool space_render_standby(int64_t now, bool show_clock, bool first);
 
 // Diagnostic sky time preview only; expires after 60 seconds. -1 restores live time.
 void space_preview(int minute, int64_t now);

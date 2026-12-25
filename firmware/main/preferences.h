@@ -5,6 +5,10 @@
 void preferences_init(void);
 int preference_volume(void);
 int preference_brightness(void);
+unsigned preference_standby_minutes(void);
+bool preference_standby_clock(void);
+void preference_step_timeout(int step);
+void preference_set_clock(bool show);
 #if !CONFIG_ADAM_BOARD_146
 int preference_alignment(void);
 bool preference_save_alignment(void);

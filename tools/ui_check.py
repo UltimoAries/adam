@@ -63,10 +63,31 @@ def settings():
     tap(180,35)
     status(page='settings')
 
+def check_standby(original):
+    # Exercise either saved mode without changing it or waiting out the timeout.
+    mode = re.search(r'\bstandby_mode=(clock|black)\b', original)[1]
+    minutes = int(re.search(r'\bstandby_min=(\d+)', original)[1])
+    settings()
+    tap(180,168)
+    status(page='standby_settings', standby_mode=mode, standby_min=minutes)
+    tap(180,325)
+    status(page='home', controls=0)
+    for _ in range(3):
+        tap(180,180)
+    time.sleep(.25)  # Allow a complete frame at the lowest configured FPS.
+    status(page='standby', controls=0, volume=v, brightness=b)
+    level = 10 if mode == 'clock' else 0
+    assert f' brightness={level} ' in command('status')
+    tap(326,130)  # Wake only, even over the brightness control.
+    status(page='home', controls=0, volume=v, brightness=b)
+    assert f' brightness={b} ' in command('status')
+
 original = command('ui status')
 v = int(re.search(r'volume=(\d+)', original)[1])
 b = int(re.search(r'brightness=(\d+)', original)[1])
 try:
+    if 'standby_mode=' in original:
+        check_standby(original)
     command('menu home')
     status(page='home',controls=0)
     tap(33,130)

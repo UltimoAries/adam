@@ -1,7 +1,7 @@
 # Waveshare ESP32-S3-Touch-LCD-1.46
 
-ADAM's separate `v36-146` source firmware target supports the non-suffixed 1.46-inch
-board. The original 1.85C BOX V2 remains the default build target (`v36-185`).
+ADAM's separate `v37-146` source firmware target supports the non-suffixed 1.46-inch
+board. The original 1.85C BOX V2 remains the default build target (`v37-185`).
 Installed units may run older firmware; the original Micro pilot runs v31.
 Do not flash either target onto the other hardware: GPIO15 is an amplifier
 enable on the 1.85C V2 but a microphone clock on the 1.46.

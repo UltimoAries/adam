@@ -92,6 +92,7 @@ void wake_enable(bool value) { enabled=value; }
 bool wake_enabled(void) { return enabled; }
 const char *wake_model_id(void) { return initialized?(enabled?WAKE_MODEL_ID:"disabled"):"unavailable"; }
 const char *wake_label(void) { return initialized?(enabled?WAKE_PHRASE:"Wake disabled"):"Wake unavailable"; }
+unsigned wake_detections(void) { return detections.load(); }
 void wake_status(void)
 {
     printf("OK wake_reply blocks=%u\n",reply_blocks.load());
